@@ -111,13 +111,20 @@ const pointer = (page: Page, type: string, x: number, y: number, button: number,
 
     // Reduced motion, switched on while the page is open.
     const reduced = () => page.evaluate(async () => (await import("/src/stage/motion.ts" as string)).motion.reduced as boolean)
+    /** The setting reaches the page a moment after it is changed, so look until it does. */
+    const becomes = async (want: boolean) => {
+      for (let i = 0; i < 20; i++) {
+        if (await reduced() === want) return true
+        await page.waitForTimeout(100)
+      }
+      return false
+    }
     const was = await reduced()
     await page.emulateMedia({ reducedMotion: "reduce" })
-    await page.waitForTimeout(200)
-    const now = await reduced()
+    const now = await becomes(true)
     await page.emulateMedia({ reducedMotion: "no-preference" })
-    await page.waitForTimeout(200)
-    assert(!was && now && !(await reduced()), "the stage follows prefers-reduced-motion as it changes")
+    const back = await becomes(false)
+    assert(!was && now && back, "the stage follows prefers-reduced-motion as it changes")
 
     // Key caps: a key that types something else on this keyboard says so.
     await page.evaluate(() => document.body.dispatchEvent(new KeyboardEvent("keydown", { code: "KeyQ", key: "a", bubbles: true })))
@@ -158,6 +165,34 @@ const pointer = (page: Page, type: string, x: number, y: number, button: number,
     await page.waitForTimeout(500)
     const wide = await width()
     assert(wide === Math.round(narrow * 1.5), `a change of devicePixelRatio is picked up (canvas ${narrow} -> ${wide} pixels wide)`)
+  } finally {
+    await close()
+  }
+}
+
+// ---------------------------------------------------------------- labs
+{
+  const { page, close } = await open()
+  try {
+    const at = () => page.evaluate(() => (document.activeElement as HTMLElement | null)?.className ?? "")
+    const isOpen = () => page.evaluate(() => document.querySelector(".labs")!.classList.contains("open"))
+    await page.locator(".labs-button").click()
+    await page.waitForTimeout(500)
+    assert(await isOpen() && (await at()).includes("labs-close"), "opening Labs with the mouse puts focus on its close button")
+    await page.keyboard.press("Enter")
+    await page.waitForTimeout(400)
+    assert(!(await isOpen()) && await phase(page) === "Title", "Enter on the close button closes Labs and doesn't start a run")
+    await page.locator(".labs-button").click()
+    await page.waitForTimeout(500)
+    await page.locator(".labs .switch").first().click()
+    await page.waitForTimeout(200)
+    assert(await page.evaluate(() => document.querySelector(".labs")!.contains(document.activeElement)), "a mouse click inside Labs keeps the focus inside Labs")
+    await page.keyboard.press("Space")
+    await page.waitForTimeout(300)
+    assert(await isOpen() && await phase(page) === "Title", "Space with Labs open doesn't start a run behind it")
+    await page.keyboard.press("Escape")
+    await page.waitForTimeout(400)
+    assert(!(await isOpen()) && await phase(page) === "Title", "Esc closes Labs")
   } finally {
     await close()
   }

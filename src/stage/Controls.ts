@@ -193,9 +193,13 @@ export const layer = Layer.effectDiscard(
     }, { capture: true })
 
     // A mouse click should not leave a button holding the keyboard: the next
-    // Enter belongs to the game. Keyboard users (detail 0) keep their focus.
+    // Enter belongs to the game. Keyboard users (detail 0) keep their focus,
+    // and so does an open dialog: the game behind it isn't listening anyway.
     yield* listen("click", (event) => {
-      if (event.detail > 0 && document.activeElement instanceof HTMLButtonElement) document.activeElement.blur()
+      const at = document.activeElement
+      if (event.detail === 0 || !(at instanceof HTMLButtonElement)) return
+      if (at.closest('[aria-modal="true"][aria-hidden="false"]')) return
+      at.blur()
     })
 
     // Leaving the tab mid-level pauses the game instead of failing it.
