@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="180" height="180" viewBox="-120 -120 240 240">
+  <!-- The home-screen icon: BatChot herself, the gem from worker/card.ts. The build draws it to apple-touch-icon.png. -->
+  <defs>
+    <radialGradient id="glow" cx="0.5" cy="0.4" r="0.6">
+      <stop offset="0" stop-color="#2a0a4d"/><stop offset="1" stop-color="#0b0218"/>
+    </radialGradient>
+  </defs>
+  <rect x="-120" y="-120" width="240" height="240" fill="url(#glow)"/>
+  <g transform="translate(0 4) scale(0.92) rotate(-9)">
+    <polygon points="0,-100 86,-52 92,46 14,104 -78,64 -92,-40" fill="#ff8fd6"/>
+    <polygon points="0,-100 86,-52 8,-18" fill="#ffd0ee"/>
+    <polygon points="0,-100 -92,-40 8,-18" fill="#ffb3e3"/>
+    <polygon points="86,-52 92,46 8,-18" fill="#ff7fd0"/>
+    <polygon points="92,46 14,104 8,-18" fill="#f760c0"/>
+    <polygon points="-78,64 14,104 8,-18" fill="#ff8fd6"/>
+    <polygon points="-92,-40 -78,64 8,-18" fill="#ffa3dd"/>
+    <polygon points="0,-100 86,-52 92,46 14,104 -78,64 -92,-40" fill="none" stroke="#0b0218" stroke-width="5" stroke-linejoin="round"/>
+    <g fill="none" stroke="#0b0218" stroke-width="6" stroke-linecap="round">
+      <path d="M-52,-2 q16,-16 32,0"/><path d="M22,-2 q16,-16 32,0"/>
+      <path d="M-54,-8 l-10,-10"/><path d="M-42,-14 l-5,-13"/><path d="M52,-8 l10,-10"/><path d="M40,-14 l5,-13"/>
+    </g>
+    <path d="M-16,40 q9,-9 17,-2 q8,-7 17,2 q-17,17 -34,0 z" fill="#d81b8c" stroke="#0b0218" stroke-width="4" stroke-linejoin="round"/>
+  </g>
+</svg>
