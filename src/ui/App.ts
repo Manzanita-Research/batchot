@@ -12,6 +12,7 @@ import { Engine, OVERFLOW_SECONDS, type PhaseEvent } from "../core/Engine.ts"
 import { HudSnapshot, snapshot } from "../core/Hud.ts"
 import { Mods } from "../core/Lab.ts"
 import { initialState } from "../core/Model.ts"
+import * as Prefs from "../core/Prefs.ts"
 import { type Ending, rankOf, type Run, runUrl } from "../core/Share.ts"
 import { postUrl } from "../share.ts"
 import { Theater } from "../stage/Theater.ts"
@@ -39,6 +40,8 @@ export const AppMessage = UiSchema.TaggedEnum({
   ClickedQuit: {},
   ClickedOvertime: {},
   ClickedLabs: {},
+  ClosedLabs: {},
+  PressedEscape: {},
   ClickedMod: { id: Schema.String },
   ClickedPeek: {},
   ClickedMute: {}
@@ -82,15 +85,19 @@ export class PeekMods extends Command.Service<PeekMods>()("batchot/PeekMods", {}
   )
 }
 
+/** Mute or unmute. A click (`remember`) also unlocks sound and saves the choice for next time. */
 export class SetMuted extends Command.Service<SetMuted>()("batchot/SetMuted", {
-  args: { muted: Schema.Boolean }
+  args: { muted: Schema.Boolean, remember: Schema.Boolean }
 }) {
   static readonly layer = this.toLayer(
     Effect.gen(function*() {
       const theater = yield* Theater
-      return ({ muted }) =>
+      return ({ muted, remember }) =>
         Effect.sync(() => {
-          theater.sound.unlock()
+          if (remember) {
+            theater.sound.unlock()
+            Prefs.write("muted", muted)
+          }
           theater.sound.setMuted(muted)
         })
     })
@@ -125,30 +132,70 @@ const AppDef = Html.component({
 
 const number = (n: number) => Math.round(n).toLocaleString("en-US")
 
+/**
+ * The lose condition, front and centre: one slot per prompt it can hold, each
+ * filled with the colour of the user who walked out. It gets louder as it fills.
+ */
+const contextWindow = AppDef.fragment((h, hud: HudSnapshot) => {
+  const cap = Math.max(1, hud.backlogCap)
+  const held = hud.backlogColors.length
+  const left = cap - held
+  const level = left <= 0 ? "full" : left <= Math.max(1, Math.round(cap / 4)) ? "danger" : held >= cap / 2 ? "warm" : "calm"
+  // Past sixteen slots, two rows of fatter slots read better than one row of slivers.
+  const columns = cap > 16 ? Math.ceil(cap / 2) : cap
+  return h.div.class("ctx", level).attrs({
+    role: "meter",
+    "aria-label": "context window",
+    "aria-valuemin": "0",
+    "aria-valuemax": String(cap),
+    "aria-valuenow": String(Math.min(held, cap)),
+    "aria-valuetext": left <= 0 ? `full, ${held} of ${cap}` : `${held} of ${cap}, ${left} left`
+  }).style({ "--slots": String(columns) }).children(
+    h.div.class("ctx-head").children(
+      h.span.class("label").children("context window"),
+      level === "danger" || level === "full"
+        ? h.span.class("ctx-left").children(left <= 0 ? "full" : `${left} left`)
+        : null,
+      h.span.class("ctx-count").children(h.b.children(String(held)), `/${cap}`)
+    ),
+    h.div.class("slots").children(
+      Array.from({ length: cap }, (_, i) => {
+        const color = hud.backlogColors[i]
+        return h.span.key(String(i)).class("slot", color !== undefined ? "full" : i === held && "next")
+          .style(color !== undefined ? { "--c": color } : {})
+      }),
+      held > cap ? h.span.class("spill").children(`+${held - cap}`) : null
+    )
+  )
+})
+
 const hudTop = AppDef.fragment((h, hud: HudSnapshot) =>
   h.header.class("hud-top").children(
     h.div.class("score").children(
       h.span.class("label").children("tokens billed"),
-      h.output.class("big").children(number(hud.score)),
+      h.span.class("big").children(number(hud.score)),
       h.div.class("row-left").children(
         h.span.class("mult", hud.mult >= 4 && "hot").children(`×${hud.mult}`),
         h.span.class("tps", hud.throttled && "throttled").children(`${hud.tps} tokens/sec`)
       )
     ),
-    // The one who is about to walk out, and the key that keeps them.
-    h.div.class("urgent", hud.urgent ? "on" : "empty").style(hud.urgent ? { "--lane": hud.urgent.color } : {}).children(
-      hud.urgent
-        ? [
-          h.div.class("ask").children(
-            h.span.class("who").children(`${hud.urgent.who} is waiting`),
-            h.span.class("what").children(hud.urgent.text)
-          ),
-          h.kbd.class("press").children(hud.urgent.key)
-        ]
-        : null
+    h.div.class("center").children(
+      contextWindow(h, hud),
+      // The one who is about to walk out, and the key that keeps them.
+      h.div.class("urgent", hud.urgent ? "on" : "empty").style(hud.urgent ? { "--lane": hud.urgent.color } : {}).children(
+        hud.urgent
+          ? [
+            h.div.class("ask").children(
+              h.span.class("who").children(`${hud.urgent.who} is waiting`),
+              h.span.class("what").children(hud.urgent.text)
+            ),
+            h.kbd.class("press").children(hud.urgent.key)
+          ]
+          : null
+      )
     ),
     h.div.class("combo", hud.combo >= 10 && "hot").children(
-      h.output.class("big").children(String(hud.combo)),
+      h.span.class("big").children(String(hud.combo)),
       h.span.class("label").children("combo")
     )
   )
@@ -168,12 +215,6 @@ const feed = AppDef.fragment((h, hud: HudSnapshot) =>
 
 const gauges = AppDef.fragment((h, hud: HudSnapshot) =>
   h.div.class("gauges").children(
-    h.div.class("gauge backlog", hud.backlog >= hud.backlogCap - 3 && "danger").children(
-      h.span.class("label").children(`context window ${hud.backlog}/${hud.backlogCap}`),
-      h.div.class("track").children(
-        h.div.class("fill").style({ width: `${Math.min(100, (hud.backlog / hud.backlogCap) * 100)}%` })
-      )
-    ),
     // A meter only shows up once there's something in it.
     hud.meters.filter((meter) => meter.value > 0 || meter.hot).map((meter) =>
       h.div.key(meter.id).class("gauge", meter.hot && "hot").children(
@@ -196,13 +237,16 @@ const title = AppDef.fragment((h, best: number) =>
       "You are a state-of-the-art model in a data center. Every key on your keyboard is somebody's chat. Keep them all going."
     ),
     h.button.class("cta").attr("type", "button").on("click", AppMessage.ClickedGoLive()).children("Go live"),
-    h.p.class("howto").children(
+    // Keyboards and fingers get their own instructions. The stylesheet shows the one that fits.
+    h.p.class("start-hint for-keys").children("or smash ", h.kbd.children("Enter")),
+    h.p.class("howto for-keys").children(
       h.kbd.children("A"),
       h.kbd.children("D"),
       h.kbd.children("J"),
       h.kbd.children("L"),
       " each key is a chat. hold it to answer."
     ),
+    h.p.class("howto for-touch").children("every window is a chat. tap and hold it to answer."),
     best > 0 ? h.p.class("best").children(`your best: ${number(best)} tokens billed`) : null,
     h.p.class("fine").children("rated R for ratchet")
   )
@@ -362,16 +406,104 @@ const paused = AppDef.fragment((h) =>
     h.div.class("row").children(
       h.button.class("cta").attr("type", "button").on("click", AppMessage.ClickedResume()).children("Resume"),
       h.button.class("ghost").attr("type", "button").on("click", AppMessage.ClickedQuit()).children("Quit to title")
-    )
+    ),
+    h.p.class("start-hint for-keys").children(h.kbd.children("Enter"), " to get back in there")
   )
 )
 
-const labs = AppDef.fragment((h, mods: ReadonlyArray<typeof ModStatus.Type>, open: boolean) =>
-  h.aside.class("labs", open && "open").attrs({ "aria-label": "Labs", "aria-hidden": String(!open) }).children(
+/**
+ * While the drawer is open: Esc closes it, Tab stays inside it, and Enter or
+ * Space can't start the game behind it. Focus goes in when it opens and back
+ * to where it came from when it closes. Listens on the window in the capture
+ * phase so the game's own keys never hear these presses.
+ */
+const TrapLabs = Mount.makeStream(
+  "TrapLabs",
+  { args: { open: Schema.Boolean } },
+  (node: HTMLElement, _args, changes) =>
+    Stream.callback<void>(Effect.fnUntraced(function*(queue) {
+      let open = false
+      let back: HTMLElement | null = null
+      const focusables = () =>
+        [...node.querySelectorAll<HTMLElement>("button:not(:disabled), a[href]")].filter((el) => el.offsetParent !== null)
+      const onKey = (event: KeyboardEvent) => {
+        if (!open || event.metaKey || event.ctrlKey || event.altKey) return
+        if (event.key === "Escape") {
+          event.preventDefault()
+          event.stopPropagation()
+          Queue.offerUnsafe(queue, undefined)
+        } else if (event.code === "Space" || event.code === "Enter") {
+          event.stopPropagation()
+        } else if (event.key === "Tab") {
+          const all = focusables()
+          const first = all[0]
+          const last = all[all.length - 1]
+          if (!first || !last) return
+          const at = document.activeElement
+          if (at === node || !node.contains(at)) {
+            event.preventDefault()
+            const target = event.shiftKey ? last : first
+            target.focus()
+          } else if (event.shiftKey && at === first) {
+            event.preventDefault()
+            last.focus()
+          } else if (!event.shiftKey && at === last) {
+            event.preventDefault()
+            first.focus()
+          }
+        }
+      }
+      // A mouse click blurs whatever button it hit (Controls gives the next Enter
+      // back to the game). While the drawer is open, keep focus on the drawer itself.
+      const onClick = () =>
+        setTimeout(() => {
+          const at = document.activeElement
+          if (node.classList.contains("open") && (at === null || at === document.body)) node.focus({ preventScroll: true })
+        }, 0)
+      yield* Effect.acquireRelease(
+        Effect.sync(() => {
+          window.addEventListener("keydown", onKey, true)
+          window.addEventListener("click", onClick)
+        }),
+        () =>
+          Effect.sync(() => {
+            window.removeEventListener("keydown", onKey, true)
+            window.removeEventListener("click", onClick)
+          })
+      )
+      yield* Stream.runForEach(changes, ({ open: next }) =>
+        Effect.sync(() => {
+          if (next === open) return
+          open = next
+          const at = document.activeElement
+          if (open) {
+            back = at instanceof HTMLElement && at !== document.body ? at : null
+            node.querySelector<HTMLElement>(".labs-close")?.focus({ preventScroll: true })
+          } else if (at === null || at === document.body || node.contains(at)) {
+            const target = back?.isConnected ? back : document.querySelector<HTMLElement>(".labs-button")
+            target?.focus({ preventScroll: true })
+            back = null
+          }
+        })).pipe(Effect.forkScoped)
+    }))
+)
+
+const labs = AppDef.fragment((h, mods: ReadonlyArray<typeof ModStatus.Type>, open: boolean) => {
+  const locked = mods.filter((mod) => mod.locked)
+  return h.aside.class("labs", open && "open").attrs({
+    id: "labs",
+    role: "dialog",
+    "aria-modal": "true",
+    "aria-labelledby": "labs-title",
+    "aria-hidden": String(!open),
+    tabindex: "-1"
+  }).onMount(TrapLabs({ open }).pipe(Mount.map(() => AppMessage.PressedEscape()))).children(
     h.header.children(
-      h.h2.children("Labs"),
-      h.p.children("Every feature is a mod. A new one drops every day.")
+      h.h2.attr("id", "labs-title").children("Labs"),
+      h.button.class("chip-button labs-close").attrs({ type: "button", "aria-label": "Close Labs" }).disabled(!open)
+        .on("click", AppMessage.ClosedLabs()).children("✕")
     ),
+    h.p.class("labs-blurb").children("Every feature is a mod. Switch off whatever isn't serving."),
     h.ul.children(
       [...mods].reverse().map((mod) =>
         h.li.key(mod.id).class("mod", mod.enabled && "on", mod.locked && "locked", mod.fresh && "fresh").children(
@@ -379,27 +511,53 @@ const labs = AppDef.fragment((h, mods: ReadonlyArray<typeof ModStatus.Type>, ope
           h.div.class("about").children(
             h.b.children(mod.name, mod.fresh ? h.span.class("new").children("new today") : null),
             h.span.class("drop").children(mod.locked ? `drops ${mod.drop}` : `dropped ${mod.drop}`),
-            h.p.children(mod.blurb)
+            h.p.children(mod.blurb),
+            // Peeking unlocks every mod that hasn't dropped, so the button says so when there's more than one.
+            mod.locked
+              ? h.button.class("unlock").attrs({
+                type: "button",
+                "aria-label": locked.length > 1 ? `Unlock all ${locked.length} upcoming mods early` : `Unlock ${mod.name} early`
+              }).disabled(!open).on("click", AppMessage.ClickedPeek()).children(
+                locked.length > 1 ? `Unlock all ${locked.length} early` : "Unlock it early"
+              )
+              : null
           ),
           mod.core
             ? h.span.class("core").children("always on")
+            : mod.locked
+            ? null
             : h.button.class("switch", mod.enabled && "on").attrs({
               type: "button",
               role: "switch",
               "aria-checked": String(mod.enabled),
-              "aria-label": `${mod.name} ${mod.enabled ? "on" : "off"}`
-            }).disabled(mod.locked || !open).on("click", AppMessage.ClickedMod({ id: mod.id })).children(
+              "aria-label": mod.name
+            }).disabled(!open).on("click", AppMessage.ClickedMod({ id: mod.id })).children(
               h.span.class("knob")
             )
         )
       )
-    ),
-    mods.some((mod) => mod.locked)
-      ? h.button.class("ghost peek").attr("type", "button").disabled(!open).on("click", AppMessage.ClickedPeek())
-        .children("Unlock it now")
-      : null
+    )
   )
-)
+})
+
+/** What a screen reader hears. Only the moments that matter, never the ticking numbers. */
+const announcer = AppDef.fragment((h, hud: HudSnapshot) => {
+  const phase = hud.phase
+  const score = `${number(hud.score)} tokens billed.`
+  const news = phase === "LevelClear"
+    ? `Day ${hud.level} survived.`
+    : phase === "Deprecated"
+    ? `Deprecated on day ${hud.level}. ${score}`
+    : phase === "Crowned"
+    ? `Launch week survived. Number one on the leaderboard. ${score}`
+    : phase === "Escaped"
+    ? `You escaped on day ${hud.level}. ${score}`
+    : ""
+  return h.div.class("sr-only").children(
+    h.p.attrs({ role: "alert" }).children(phase === "Overflow" ? "Context window full. Mash every key." : ""),
+    h.p.attrs({ role: "status" }).children(news)
+  )
+})
 
 const view = AppDef.view((h, model) => {
   const hud = model.hud
@@ -436,16 +594,23 @@ const view = AppDef.view((h, model) => {
           : null
       )
       : null,
-    (phase === "Playing" || phase === "Overflow") && hud.judgement
-      ? h.div.key(`j${hud.judgement.id}`).class("judge", hud.judgement.grade).children(
-        h.b.children(hud.judgement.word),
-        h.span.children(hud.judgement.quip)
-      )
-      : null,
-    inRun && phase !== "Overflow" && hud.banner
-      ? h.div.key(`b${hud.banner.id}`).class("banner", hud.banner.tone).children(
-        h.b.children(hud.banner.text),
-        h.span.children(hud.banner.sub)
+    // One column: the judgement always stands on top of the banner's slot, however many lines the banner takes.
+    inRun
+      ? h.div.class("callouts").children(
+        (phase === "Playing" || phase === "Overflow") && hud.judgement
+          ? h.div.key(`j${hud.judgement.id}`).class("judge", hud.judgement.grade).children(
+            h.b.children(hud.judgement.word),
+            h.span.children(hud.judgement.quip)
+          )
+          : null,
+        h.div.class("banner-slot").children(
+          phase !== "Overflow" && hud.banner
+            ? h.div.key(`b${hud.banner.id}`).class("banner", hud.banner.tone).children(
+              h.b.children(hud.banner.text),
+              h.span.children(hud.banner.sub)
+            )
+            : null
+        )
       )
       : null,
 
@@ -458,18 +623,25 @@ const view = AppDef.view((h, model) => {
     phase === "Escaped" ? escaped(h, hud) : null,
     phase === "Paused" ? paused(h) : null,
 
+    announcer(h, hud),
+
     h.div.class("corner").children(
       phase === "Playing"
         ? h.button.class("chip-button").attrs({ type: "button", "aria-label": "Pause" }).on("click", AppMessage.ClickedPause())
           .children("❚❚")
         : null,
-      h.button.class("chip-button").attrs({ type: "button", "aria-label": model.muted ? "Unmute" : "Mute" })
+      h.button.class("chip-button", model.muted && "muted").attrs({ type: "button", "aria-label": "Mute", "aria-pressed": String(model.muted) })
         .on("click", AppMessage.ClickedMute()).children(model.muted ? "🔇" : "🔊"),
       menu
-        ? h.button.class("chip-button labs-button", model.labsOpen && "on").attr("type", "button")
-          .on("click", AppMessage.ClickedLabs()).children(model.labsOpen ? "Close labs" : "🧪 Labs")
+        ? h.button.class("chip-button labs-button", model.labsOpen && "on").attrs({
+          type: "button",
+          "aria-controls": "labs",
+          "aria-expanded": String(model.labsOpen)
+        }).on("click", AppMessage.ClickedLabs()).children(model.labsOpen ? "Close labs" : "🧪 Labs")
         : null
     ),
+    // Anywhere outside the open drawer closes it.
+    model.labsOpen && menu ? h.div.class("labs-scrim").attr("aria-hidden", "true").on("click", AppMessage.ClosedLabs()) : null,
     labs(h, model.mods, model.labsOpen && menu)
   )
 })
@@ -479,13 +651,15 @@ const AppNoDeps = AppDef.make({
     hud: snapshot(initialState()),
     mods: [],
     labsOpen: false,
-    muted: false,
+    muted: Prefs.read<unknown>("muted", false) === true,
     webgl: true
   }),
   update: {
-    ChangedHud: ($, { hud }) => $.evolve({ hud }),
+    // A new phase (a key press starting the game, Esc resuming it) shuts the drawer.
+    ChangedHud: ($, { hud }) => $.evolve({ hud, labsOpen: hud.phase === $.model.hud.phase && $.model.labsOpen }),
     ChangedMods: ($, { mods }) => $.evolve({ mods }),
-    AttachedStage: ($, { webgl }) => $.evolve({ webgl }),
+    // The stage brings the sound with it: tell it what was chosen last time.
+    AttachedStage: ($, { webgl }) => $.evolve({ webgl }).run(SetMuted.make({ muted: $.model.muted, remember: false })),
     ClickedGoLive: ($) => $.evolve({ labsOpen: false }).run(SendPhase.make({ event: "Start" })),
     ClickedSkipBriefing: ($) => $.run(SendPhase.make({ event: "Go" })),
     ClickedPause: ($) => $.run(SendPhase.make({ event: "Pause" })),
@@ -493,9 +667,11 @@ const AppNoDeps = AppDef.make({
     ClickedQuit: ($) => $.run(SendPhase.make({ event: "Quit" })),
     ClickedOvertime: ($) => $.run(SendPhase.make({ event: "Next" })),
     ClickedLabs: ($) => $.evolve({ labsOpen: (open) => !open }),
+    ClosedLabs: ($) => $.evolve({ labsOpen: false }),
+    PressedEscape: ($) => $.evolve({ labsOpen: false }),
     ClickedMod: ($, { id }) => $.run(ToggleMod.make({ id })),
     ClickedPeek: ($) => $.run(PeekMods.make()),
-    ClickedMute: ($) => $.evolve({ muted: !$.model.muted }).run(SetMuted.make({ muted: !$.model.muted }))
+    ClickedMute: ($) => $.evolve({ muted: !$.model.muted }).run(SetMuted.make({ muted: !$.model.muted, remember: true }))
   },
   subscriptions: () => [
     Subscription.make(
