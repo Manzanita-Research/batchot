@@ -23,16 +23,82 @@ export class Sound {
   private level: LevelDef | null = null
   private holds = new Map<number, { stop: () => void }>()
 
-  /** Browsers only allow sound after a click or key press. Call from one. */
+  /** The tab is hidden, and the context was suspended for it. */
+  private hidden = false
+  private suspendedForHidden = false
+
+  /**
+   * Browsers only allow sound after a click or key press. Call from one, every
+   * time: it also wakes a context the system has suspended or interrupted since.
+   *
+   * iOS is the hard case. A phone call, Siri or another app can interrupt the
+   * context ("interrupted" in Safari, or plain "suspended"), and only a new
+   * gesture may resume it; a closed context has to be built again. None of this
+   * can be tried outside a real iPhone, so every step is allowed to fail.
+   */
   unlock() {
     try {
+      if (this.ctx instanceof AudioContext && this.ctx.state === "closed") this.drop()
       if (!this.ctx) {
+        // Ask to be played like music, so the ring/silent switch doesn't mute the game on iOS.
+        try {
+          const session = (navigator as { audioSession?: { type: string } }).audioSession
+          if (session) session.type = "playback"
+        } catch {
+          // Older Safari has no audio session, everyone else ignores it.
+        }
         const Ctor = window.AudioContext ?? (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext
-        this.wire(new Ctor())
+        const ctx = new Ctor()
+        // When the system pauses us, try to come back by ourselves. Where that's refused, the next gesture does it.
+        ctx.addEventListener("statechange", () => {
+          if (ctx === this.ctx && this.asleep(ctx) && !this.hidden) void ctx.resume().catch(() => {})
+        })
+        this.wire(ctx)
       }
-      if (this.ctx instanceof AudioContext && this.ctx.state === "suspended") void this.ctx.resume().catch(() => {})
+      if (this.ctx instanceof AudioContext && this.asleep(this.ctx) && !this.hidden) void this.ctx.resume().catch(() => {})
     } catch {
       this.ctx = null
+    }
+  }
+
+  /** Suspended, or Safari's "interrupted", which isn't in the DOM types yet. */
+  private asleep(ctx: AudioContext) {
+    const state = ctx.state as string
+    return state === "suspended" || state === "interrupted"
+  }
+
+  /** Let go of a dead context. Held notes on it are gone with it. */
+  private drop() {
+    for (const hold of this.holds.values()) {
+      try {
+        hold.stop()
+      } catch {
+        // Its context is closed.
+      }
+    }
+    this.holds.clear()
+    this.scheduled = -1
+    this.titleStep = -1
+    this.level = null
+    this.ctx = null
+  }
+
+  /** Quiet while the tab is hidden, so a phone doesn't keep the audio hardware awake in a pocket. */
+  setHidden(hidden: boolean) {
+    this.hidden = hidden
+    const ctx = this.ctx
+    if (this.stepped || !(ctx instanceof AudioContext)) return
+    try {
+      if (hidden && ctx.state === "running") {
+        this.suspendedForHidden = true
+        void ctx.suspend().catch(() => {})
+      } else if (!hidden && this.suspendedForHidden) {
+        this.suspendedForHidden = false
+        // iOS may refuse this without a gesture. Then the next tap or key press resumes it.
+        void ctx.resume().catch(() => {})
+      }
+    } catch {
+      // Nothing to be done. The next gesture tries again.
     }
   }
 

@@ -11,7 +11,7 @@ void main() {
   float d = distance(vW, cameraPosition);
   float fog = 1.0 - exp(-d * d * 0.00042);
   vec3 tint = mix(uA, uB, smoothstep(-50.0, 6.0, vW.z));
-  vec3 col = vec3(0.012, 0.004, 0.03) + tint * line * (0.5 + uPulse * 0.9) * uPower;
+  vec3 col = vec3(0.012, 0.004, 0.03) + tint * line * (0.5 + uPulse * 0.6) * uPower;
   float gloss = smoothstep(9.0, 0.0, abs(vW.x)) * 0.05;
   col += tint * gloss * uPower;
   gl_FragColor = vec4(mix(col, uFog, fog), 1.0);
@@ -48,12 +48,12 @@ void main() {
     vec2 id = floor(uv * cells); vec2 f = fract(uv * cells);
     float h1 = hash(id + vSeed * 17.0);
     float lit = step(0.7, h1);
-    float blink = step(0.3, fract(h1 * 13.0 + uTime * (0.3 + h1 * 2.2)));
+    float blink = step(0.3, fract(h1 * 13.0 + uTime * (0.3 + h1 * 1.7)));
     float led = smoothstep(0.34, 0.1, length(f - 0.5));
     vec3 pal = h1 > 0.93 ? vec3(1.0, 0.25, 0.7) : h1 > 0.86 ? vec3(0.15, 0.88, 1.0) : h1 > 0.78 ? vec3(0.7, 1.0, 0.22) : vec3(1.0, 0.7, 0.12);
     pal = mix(pal, uTint, 0.35);
     pal = mix(pal, vec3(1.0, 0.1, 0.2), uDanger);
-    col += pal * led * lit * blink * (1.6 + uBeat * 2.4) * uPower;
+    col += pal * led * lit * blink * (1.6 + uBeat * 1.6) * uPower;
     col += vec3(0.05, 0.03, 0.09) * step(0.9, f.y);
     col += vec3(0.03, 0.02, 0.06) * step(0.94, fract(uv.x * 3.0));
   } else {

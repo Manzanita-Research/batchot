@@ -15,8 +15,11 @@ import { RenderPass } from "three/addons/postprocessing/RenderPass.js"
 import { ShaderPass } from "three/addons/postprocessing/ShaderPass.js"
 import { UnrealBloomPass } from "three/addons/postprocessing/UnrealBloomPass.js"
 import type { Fx, GameEvent, GameState, Session } from "../core/Model.ts"
-import { ghostKeys, KEY_BY_ID, keyLabel, KEYS, mirrorKey, TIERS } from "../core/Model.ts"
+import { ghostKeys, KEY_BY_ID, KEYS, mirrorKey, TIERS } from "../core/Model.ts"
 import { drawFace } from "./draw.ts"
+import { capLabel } from "./labels.ts"
+import { motion } from "./motion.ts"
+import { beatEvery, borderGlow, DIAL_HZ, FLASH_GAP, flashEnvelope, type Look, MAX_HZ, throb, wave } from "./pulse.ts"
 import { DIAL_FRAG, FINISH, FLOOR_FRAG, FUSE_FRAG, PORTAL_FRAG, RACK_FRAG, RACK_VERT, SPARK_FRAG, SPARK_VERT, WORLD_VERT } from "./shaders.ts"
 import { capRect, cronClock, drawWindow, patienceLeft, replyProgress, signature, WINDOW_H, WINDOW_W } from "./windows.ts"
 
@@ -64,6 +67,8 @@ interface Screen {
   shown: number
   pop: number
   pressed: number
+  /** How far the border's throb has got, in cycles. */
+  cycles: number
   /** Online, as opposed to a ghost of a key to come. */
   pickable: boolean
   /** The CEO's foam dart, and when it was fired. */
@@ -104,6 +109,10 @@ export class Stage {
   private beatPulse = 0
   private shake = 0
   private flashAmount = 0
+  /** When the last full-screen flash went off. */
+  private flashAt = -Infinity
+  /** A clock for idle animation, like rack lights blinking. It stops while reduced motion is on. */
+  private livelyTime = 0
   private tintTarget = 0
   private mood: "idle" | "wow" | "ugh" = "idle"
   private moodUntil = 0
@@ -118,17 +127,32 @@ export class Stage {
   private readonly frameAt = new THREE.Vector3(0, 3.5, WALL_Z)
   private frameW = 8
   private frameH = 3
+  /** Where every screen goes, worked out again only when the keys on the wall change. */
+  private places = new Map<string, THREE.Vector3>()
+  private placesFor = ""
   private readonly raycaster = new THREE.Raycaster()
   private readonly up = new THREE.Vector3(0, 1, 0)
   private width = 1
   private height = 1
+  /** The pixel ratio we are drawing at. Follows the screen when the window moves to another one, or zooms. */
+  private ratio = 0
   /** 0 is everything on. Each step up trades looks for frame rate. */
   private quality = 0
-  private slowFrames = 0
-  private frames = 0
+  /** This window's frame times, for judging whether the machine is keeping up. */
+  private readonly samples: Array<number> = []
+  private sampled = 0
+  /** Windows in a row with time to spare, and how many it takes to try more looks again. */
+  private easy = 0
+  private easyNeeded = 3
+  private raisedAt = -Infinity
   private readonly adaptive = !location.hash.includes("pretty")
+  /** The graphics card took the picture away. Nothing draws until it hands it back. */
+  private lost = false
+  private readonly tag: HTMLCanvasElement
+  private readonly tagTexture: THREE.CanvasTexture
 
-  constructor(private readonly canvas: HTMLCanvasElement) {
+  /** `watch` hears when the WebGL context is lost (true) and when it comes back (false). */
+  constructor(private readonly canvas: HTMLCanvasElement, private readonly watch?: (lost: boolean) => void) {
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: "high-performance" })
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5))
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping
@@ -136,9 +160,7 @@ export class Stage {
     this.scene.background = new THREE.Color(INK)
     this.scene.add(this.world)
 
-    const pmrem = new THREE.PMREMGenerator(this.renderer)
-    this.scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture
-    pmrem.dispose()
+    this.reflections()
 
     const fog = new THREE.Color(INK)
 
@@ -295,7 +317,7 @@ export class Stage {
       group.position.copy(at)
       group.visible = false
       this.world.add(group)
-      this.screens.set(key.id, { key: key.id, at, group, face, fuse, fill, dial, canvas, texture, drawn: "", shown: 0, pop: 0, pressed: 0, pickable: false, dart, dartAt: -1 })
+      this.screens.set(key.id, { key: key.id, at, group, face, fuse, fill, dial, canvas, texture, drawn: "", shown: 0, pop: 0, pressed: 0, cycles: 0, pickable: false, dart, dartAt: -1 })
     }
 
     // Token beams, from her to whatever you are holding.
@@ -320,19 +342,13 @@ export class Stage {
       new THREE.PlaneGeometry(SCREEN_W + 0.3, 0.05),
       new THREE.MeshBasicMaterial({ color: PROBE.clone().multiplyScalar(2), transparent: true, opacity: 0.8, depthWrite: false, blending: THREE.AdditiveBlending })
     )
-    const tag = document.createElement("canvas")
-    tag.width = 256
-    tag.height = 64
-    const tg = tag.getContext("2d")!
-    tg.fillStyle = "#ff5fe0"
-    tg.fillRect(0, 0, 256, 64)
-    tg.fillStyle = "#16062c"
-    tg.font = "34px \"Bungee\", \"Arial Black\", sans-serif"
-    tg.textBaseline = "middle"
-    tg.fillText("🔬 EVAL", 14, 34)
-    const tagTexture = new THREE.CanvasTexture(tag)
-    tagTexture.colorSpace = THREE.SRGBColorSpace
-    const probeTag = new THREE.Mesh(new THREE.PlaneGeometry(0.62, 0.155), new THREE.MeshBasicMaterial({ map: tagTexture, toneMapped: false }))
+    this.tag = document.createElement("canvas")
+    this.tag.width = 256
+    this.tag.height = 64
+    this.tagTexture = new THREE.CanvasTexture(this.tag)
+    this.tagTexture.colorSpace = THREE.SRGBColorSpace
+    this.paintTag()
+    const probeTag = new THREE.Mesh(new THREE.PlaneGeometry(0.62, 0.155), new THREE.MeshBasicMaterial({ map: this.tagTexture, toneMapped: false }))
     probeTag.position.set(-(SCREEN_W + 0.34) / 2 + 0.31, (SCREEN_H + 0.34) / 2 + 0.08, 0)
     this.probe.add(probeFrame, this.probeScan, probeTag)
     this.probe.position.z = WALL_Z + 0.05
@@ -413,10 +429,79 @@ export class Stage {
     this.composer.addPass(this.finish)
     this.composer.addPass(new OutputPass())
 
+    // A finger on the picture is always a finger on a key, never a pan or a zoom.
+    canvas.style.touchAction = "none"
+    canvas.style.setProperty("-webkit-touch-callout", "none")
+    canvas.style.setProperty("-webkit-user-select", "none")
+    // After three.js's own listeners, so it has its state back before we use it.
+    canvas.addEventListener("webglcontextlost", this.onLost)
+    canvas.addEventListener("webglcontextrestored", this.onRestored)
+    // Windows painted before the web fonts arrived are in the fallback font. Paint them again.
+    document.fonts?.addEventListener("loadingdone", this.refont)
+    void document.fonts?.ready.then(this.refont)
+
     this.resize()
   }
 
+  /** The room's reflections are rendered once, into a texture on the graphics card. */
+  private reflections() {
+    const pmrem = new THREE.PMREMGenerator(this.renderer)
+    this.scene.environment?.dispose()
+    this.scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture
+    pmrem.dispose()
+  }
+
+  private paintTag() {
+    const tg = this.tag.getContext("2d")!
+    tg.fillStyle = "#ff5fe0"
+    tg.fillRect(0, 0, 256, 64)
+    tg.fillStyle = "#16062c"
+    tg.font = "34px \"Bungee\", \"Arial Black\", sans-serif"
+    tg.textBaseline = "middle"
+    tg.fillText("🔬 EVAL", 14, 34)
+    this.tagTexture.needsUpdate = true
+  }
+
+  private readonly refont = () => {
+    for (const screen of this.screens.values()) screen.drawn = ""
+    this.paintTag()
+  }
+
+  private readonly onLost = (event: Event) => {
+    event.preventDefault()
+    this.lost = true
+    this.watch?.(true)
+  }
+
+  private readonly onRestored = () => {
+    // Three.js uploads the meshes, shaders and textures again by itself. The reflections were
+    // rendered rather than uploaded, so render them again, and repaint every window to be safe.
+    this.lost = false
+    this.reflections()
+    this.refont()
+    this.ratio = 0
+    this.watch?.(false)
+  }
+
+  /** Whether the picture is gone until the graphics card gives the context back. */
+  get contextLost() {
+    return this.lost
+  }
+
+  private pixelRatio() {
+    const full = Math.min(window.devicePixelRatio || 1, 1.5)
+    return this.quality === 0 ? full : this.quality === 3 ? Math.min(full, 0.75) : Math.min(full, 1)
+  }
+
   resize() {
+    const ratio = this.pixelRatio()
+    if (ratio !== this.ratio) {
+      this.ratio = ratio
+      this.renderer.setPixelRatio(ratio)
+      this.composer.setPixelRatio(ratio)
+      this.width = 0
+    }
+    this.bloom.enabled = this.quality < 2
     const width = Math.max(1, this.canvas.clientWidth)
     const height = Math.max(1, this.canvas.clientHeight)
     if (width === this.width && height === this.height) return
@@ -447,7 +532,8 @@ export class Stage {
   onEvent(event: GameEvent, s: GameState) {
     switch (event._tag) {
       case "Beat":
-        this.beatPulse = 1
+        // On every beat up to twice a second; past that, every other beat. Never with reduced motion.
+        if (!motion.reduced && event.beat % beatEvery(s.def?.bpm ?? 120) === 0) this.beatPulse = 1
         return
       case "KeyDown": {
         const screen = this.screens.get(event.key)
@@ -545,8 +631,10 @@ export class Stage {
         this.shake = Math.max(this.shake, fx.amount)
         return
       case "flash":
+        // It covers the whole screen, so it stays faint, and a burst of them is one flash every half second.
+        if (motion.reduced || this.time - this.flashAt < FLASH_GAP) return
         this.finish.uniforms["uFlash"]!.value.set(fx.color)
-        this.flashAmount = 0.5
+        this.flashAt = this.time
         return
       case "confetti":
         return this.confetti(fx.count)
@@ -603,31 +691,47 @@ export class Stage {
   }
 
 
-  /** If the machine can't hold 30 frames a second, give up some glow to get them back. */
+  /**
+   * Every two seconds, look at the typical frame time. Below about 26 frames a
+   * second, give up some glow to get them back. With plenty to spare for a
+   * while, try some glow again. If that keeps tipping it over, wait longer
+   * before the next try, so it doesn't see-saw.
+   *
+   * A screen that only shows 30 frames a second never looks like it has time to
+   * spare, but it is never stepped down either unless it falls under 26.
+   */
   private tune(dt: number) {
-    if (!this.adaptive || this.quality >= 3) return
-    this.frames += 1
-    if (dt > 1 / 30) this.slowFrames += 1
-    if (this.frames < 90) return
-    if (this.slowFrames > 45) {
+    if (!this.adaptive) return
+    this.samples.push(dt)
+    this.sampled += dt
+    if (this.sampled < 2) return
+    const sorted = this.samples.sort((a, b) => a - b)
+    const median = sorted[Math.floor(sorted.length / 2)] ?? 0
+    this.samples.length = 0
+    this.sampled = 0
+    if (median > 1 / 26 && this.quality < 3) {
+      if (this.time - this.raisedAt < 10) this.easyNeeded = Math.min(60, this.easyNeeded * 2)
       this.quality += 1
-      const full = Math.min(window.devicePixelRatio || 1, 1.5)
-      const ratio = this.quality === 3 ? 0.75 : Math.min(full, 1)
-      this.renderer.setPixelRatio(ratio)
-      this.composer.setPixelRatio(ratio)
-      if (this.quality >= 2) this.bloom.enabled = false
-      this.width = 0
-    }
-    this.frames = 0
-    this.slowFrames = 0
+      this.easy = 0
+    } else if (median < 1 / 50 && this.quality > 0) {
+      this.easy += 1
+      if (this.easy < this.easyNeeded) return
+      this.quality -= 1
+      this.easy = 0
+      this.raisedAt = this.time
+    } else this.easy = 0
   }
 
   // --------------------------------------------------------------- frames
 
   render(s: GameState, dt: number) {
-    this.tune(dt)
+    if (this.lost) return
+    // Hidden tabs and the first frame back can hand us a huge dt. Those say nothing about speed.
+    if (dt > 0 && dt < 0.25) this.tune(dt)
     this.resize()
     this.time += dt
+    const calm = motion.reduced
+    if (!calm) this.livelyTime += dt
     const playing = s.phase === "Playing"
     const paused = s.phase === "Paused"
     const mirror = (s.fx["mirror"] ?? 0) > 0
@@ -644,12 +748,18 @@ export class Stage {
     if (!paused) {
       this.beatPulse = Math.max(0, this.beatPulse - dt * 4.5)
       this.shake = Math.max(0, this.shake - dt * 2.4)
-      this.flashAmount = Math.max(0, this.flashAmount - dt * 2.2)
     }
+    if (calm) {
+      // Reduced motion: no throbbing, no shaking, no flashing. Whatever is going on stays steady.
+      this.beatPulse = 0
+      this.shake = 0
+      this.flashAt = -Infinity
+    }
+    this.flashAmount = flashEnvelope(this.time - this.flashAt)
     if (this.mood !== "idle" && this.time > this.moodUntil) this.setMood("idle", 0)
 
     // The corridor rolls faster as the GPUs do.
-    const roll = playing ? 4 + Math.min(26, (s.def?.tps ?? 40) / 14) : paused || dead ? 0 : 4
+    const roll = paused || dead ? 0 : calm ? 1 : playing ? 4 + Math.min(26, (s.def?.tps ?? 40) / 14) : 4
     this.scroll += roll * dt
     this.rackGroup.position.z = (this.scroll * 0.6) % 6.4
 
@@ -657,13 +767,13 @@ export class Stage {
     this.floor.uniforms["uScroll"]!.value = this.scroll * 0.6
     this.floor.uniforms["uPulse"]!.value = this.beatPulse
     this.floor.uniforms["uPower"]!.value = power
-    this.racks.uniforms["uTime"]!.value = this.time
+    this.racks.uniforms["uTime"]!.value = this.livelyTime
     this.racks.uniforms["uBeat"]!.value = this.beatPulse
     this.racks.uniforms["uPower"]!.value = power
     this.racks.uniforms["uDanger"]!.value = danger
     const swarmed = (s.fx["swarm"] ?? 0) > 0
     this.racks.uniforms["uTint"]!.value.set(swarmed ? 0x1cff6a : fever ? 0xff3fb4 : mirror ? 0x27e0ff : 0xffffff)
-    this.portal.uniforms["uTime"]!.value = this.time
+    this.portal.uniforms["uTime"]!.value = this.livelyTime
     this.portal.uniforms["uPulse"]!.value = this.beatPulse
 
     this.frame(s, dt)
@@ -697,6 +807,16 @@ export class Stage {
    * close up and the wall becomes the whole keyboard.
    */
   private layout(visible: ReadonlyArray<string>, tall: boolean): Map<string, THREE.Vector3> {
+    // The keys are the same from one frame to the next nearly always. (The Engine changes its key
+    // list in place, so compare what's in it, not which array it is.)
+    const key = `${visible.join(",")}|${tall}`
+    if (key === this.placesFor) return this.places
+    this.placesFor = key
+    this.places = this.lay(visible, tall)
+    return this.places
+  }
+
+  private lay(visible: ReadonlyArray<string>, tall: boolean): Map<string, THREE.Vector3> {
     const places = new Map<string, THREE.Vector3>()
     const ranked = KEYS.filter((key) => visible.includes(key.id))
     if (tall) {
@@ -769,6 +889,7 @@ export class Stage {
   }
 
   private drawWall(s: GameState, dt: number, mirror: boolean, danger: number) {
+    const paused = s.phase === "Paused"
     const { online, ghosts } = this.wall(s)
     const bySession = new Map<string, Session>()
     for (const session of s.sessions) bySession.set(session.key, session)
@@ -783,7 +904,7 @@ export class Stage {
       if (!screen.group.visible) continue
       const session = s.phase === "Title" || s.phase === "Escaped" || ghost ? null : bySession.get(screen.key) ?? null
       // Under a role swap the cap shows the key that now answers this window.
-      const label = keyLabel(mirror && on ? mirrorKey(screen.key, online) : screen.key)
+      const label = capLabel(mirror && on ? mirrorKey(screen.key, online) : screen.key)
       const darts = on && s.phase === "Playing" ? s.nerfed[screen.key] ?? 0 : 0
       const sig = signature(session, label, s, ghost, darts)
       if (sig !== screen.drawn) {
@@ -801,34 +922,35 @@ export class Stage {
       const patience = session ? patienceLeft(session, s) : null
       const clock = session ? cronClock(session, s) : null
       const progress = session ? replyProgress(session) : null
-      let glow = ghost ? 0.05 : 0.16
+      let look: Look = ghost ? "ghost" : "idle"
+      const left = patience ?? 1
       color.set(session?.color ?? 0x6b5a8c)
       if (ghost) {
         // Not yours yet.
       } else if (s.phase === "Overflow") {
         color.copy(RED)
-        glow = 1 + Math.sin(this.time * 22 + screen.at.x) * 0.6
+        look = "overflow"
       } else if (trap) {
         color.copy(RED)
-        glow = 1 + Math.sin(this.time * 12) * 0.5
-      } else if (session?.fixture && status === "waiting") {
-        // The door doesn't nag. It just stands there, open.
-        glow = 0.55 + Math.sin(this.time * 2.2) * 0.15
-      } else if (status === "waiting" || status === "asking") {
-        // Runs hotter and redder as their patience drains.
-        const left = patience ?? 1
+        look = "trap"
+      } else if (session?.fixture && status === "waiting") look = "door"
+      else if (status === "waiting" || status === "asking") {
+        // Redder as their patience drains.
         color.lerp(RED, clamp01(1 - left * 1.6))
-        glow = 0.95 + (1 - left) * 0.75 + Math.sin(this.time * (6 + (1 - left) * 14)) * 0.3
-      } else if (status === "streaming") glow = 1.15
-      else if (status === "running") glow = 1.1 + Math.sin(this.time * 5 + screen.at.x) * 0.25
+        look = "waiting"
+      } else if (status === "streaming") look = "streaming"
+      else if (status === "running") look = "running"
       else if (status === "shipped") {
         color.copy(LIME)
-        glow = 1.3
+        look = "shipped"
       } else if (status === "churned") {
         color.copy(RED)
-        glow = 0.9
-      } else if (status === "typing") glow = 0.35 + Math.sin(this.time * 7 + screen.at.x * 3) * 0.12
-      else if (status === "sleeping") glow = 0.3 + (clock ?? 0) * 0.5
+        look = "churned"
+      } else if (status === "typing") look = "typing"
+      else if (status === "sleeping") look = "sleeping"
+      if (!paused) screen.cycles = (screen.cycles + dt * throb(look, left)) % 1000
+      // Neighbours throb a little out of step, as before.
+      const glow = borderGlow(look, left, clock ?? 0, screen.cycles + screen.at.x * 0.07, motion.reduced)
       const fuse = screen.fuse.material.uniforms
       fuse["uColor"]!.value.copy(color).multiplyScalar(Math.max(0, glow))
       fuse["uFill"]!.value = s.phase === "Overflow" ? 1 : patience ?? 1
@@ -847,10 +969,10 @@ export class Stage {
       if (clock !== null) {
         const firing = status !== "sleeping"
         screen.dial.material.uniforms["uFill"]!.value = clock
-        screen.dial.material.uniforms["uColor"]!.value.set(0xffd84a).multiplyScalar(firing ? 1.6 + Math.sin(this.time * 18) * 0.5 : 0.75 + clock * 0.45)
+        screen.dial.material.uniforms["uColor"]!.value.set(0xffd84a).multiplyScalar(firing ? 1.6 + (motion.reduced ? 0 : wave(this.time * DIAL_HZ) * 0.5) : 0.75 + clock * 0.45)
       }
 
-      const jitter = s.phase === "Overflow" ? (Math.random() - 0.5) * 0.06 : 0
+      const jitter = s.phase === "Overflow" && !motion.reduced ? (Math.random() - 0.5) * 0.06 : 0
       const scale = ease(clamp01(screen.shown)) * (1 + screen.pop * 0.12 + (status === "streaming" ? 0.04 : 0))
       screen.group.scale.setScalar(Math.max(0.001, scale))
       screen.group.position.set(screen.at.x + jitter, screen.at.y + jitter, screen.at.z - screen.pressed * 0.1 + screen.pop * 0.18)
@@ -859,7 +981,8 @@ export class Stage {
       if (darts > 0) {
         const flight = clamp01((this.time - screen.dartAt) / 0.22)
         screen.dart.position.z = 0.26 + (1 - flight) * (1 - flight) * 9
-        screen.dart.rotation.z = Math.sin(this.time * 34) * screen.pop * 0.5
+        // Shaking it is the player's own doing, and pop dies away in a third of a second.
+        screen.dart.rotation.z = motion.reduced ? 0 : Math.sin(this.time * 34) * screen.pop * 0.5
       }
       screen.face.material.opacity = ghost ? 0.8 : s.phase === "Title" ? 0.55 : danger > 0.9 ? 0.8 : 1
     }
@@ -895,7 +1018,7 @@ export class Stage {
     // It glides from window to window, so you can see where it's headed.
     this.probe.position.x += (screen.at.x - this.probe.position.x) * Math.min(1, dt * 6)
     this.probe.position.y += (screen.at.y - this.probe.position.y) * Math.min(1, dt * 6)
-    this.probeScan.position.y = Math.sin(this.time * 3.2) * (SCREEN_H / 2 + 0.1)
+    this.probeScan.position.y = Math.sin(this.livelyTime * 3.2) * (SCREEN_H / 2 + 0.1)
   }
 
   private drawBeams(s: GameState) {
@@ -913,7 +1036,8 @@ export class Stage {
         const length = direction.length()
         beam.position.copy(from)
         beam.quaternion.setFromUnitVectors(this.up, direction.normalize())
-        const thick = session.status === "streaming" ? 1 + Math.random() * 0.8 : 0.5
+        // A gentle shimmer, out of step from beam to beam. Steady with reduced motion.
+        const thick = session.status === "streaming" ? 1.4 + (motion.reduced ? 0 : wave(this.time * 1.5 + used * 0.37) * 0.4) : 0.5
         beam.scale.set(thick, length, thick)
         beam.material.color.set(session.color).multiplyScalar(session.status === "streaming" ? 1.5 : 0.9)
         beam.visible = true
@@ -939,7 +1063,7 @@ export class Stage {
         const screen = this.screens.get(session.key)
         if (!screen || session.status === "shipped" || session.status === "churned") continue
         // A distiller's tell: your tokens leaving the building.
-        if (session.shady && session.status === "streaming") aim(screen.group.position, this.offsite, 0.6 + Math.random() * 0.5, 0x9dff6b, 1.8)
+        if (session.shady && session.status === "streaming") aim(screen.group.position, this.offsite, 0.85 + (motion.reduced ? 0 : wave(this.time * 1.2) * 0.25), 0x9dff6b, 1.8)
         // An orchestrator stays wired to its workers.
         if (session.boss > 0) {
           const boss = s.sessions.find((other) => other.id === session.boss)
@@ -960,7 +1084,7 @@ export class Stage {
       data.life -= dt
       data.vy -= data.gravity * dt
       positions.setXYZ(i, positions.getX(i) + data.vx * dt, positions.getY(i) + data.vy * dt, positions.getZ(i) + data.vz * dt)
-      const twinkle = 0.6 + 0.4 * Math.sin(this.time * 30 + i)
+      const twinkle = motion.reduced ? 0.8 : 0.6 + 0.4 * wave(this.time * MAX_HZ * 0.9 + i * 0.13)
       colors.setW(i, data.life <= 0 ? 0 : clamp01(data.life / data.max) * twinkle)
     }
     positions.needsUpdate = true
@@ -999,7 +1123,7 @@ export class Stage {
       }
       case "Briefing": {
         // Establishing shot: sweep down the corridor and settle on the wall.
-        const k = ease(clamp01(sincePhase / 3.4))
+        const k = motion.reduced ? 1 : ease(clamp01(sincePhase / 3.4))
         pos.set(this.frameAt.x, centerY + (1 - k) * 4.5, WALL_Z + distance + (1 - k) * 26)
         look.set(this.frameAt.x, centerY - (1 - k) * 1.5, WALL_Z)
         snap = 6
@@ -1037,6 +1161,9 @@ export class Stage {
   }
 
   dispose() {
+    this.canvas.removeEventListener("webglcontextlost", this.onLost)
+    this.canvas.removeEventListener("webglcontextrestored", this.onRestored)
+    document.fonts?.removeEventListener("loadingdone", this.refont)
     this.renderer.dispose()
   }
 }
