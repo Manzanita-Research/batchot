@@ -19,6 +19,7 @@ import * as Controls from "./stage/Controls.ts"
 import { Theater } from "./stage/Theater.ts"
 import { App } from "./ui/App.ts"
 import "./ui/styles.css"
+import "./ui/screens.css"
 
 /** Today in the player's own time zone, so drops unlock at their midnight. */
 const today = () => {

@@ -12,9 +12,10 @@ import { Engine, OVERFLOW_SECONDS, type PhaseEvent } from "../core/Engine.ts"
 import { HudSnapshot, snapshot } from "../core/Hud.ts"
 import { Mods } from "../core/Lab.ts"
 import { initialState } from "../core/Model.ts"
-import { type Ending, rankOf, type Run, runUrl } from "../core/Share.ts"
+import { brag, type Ending, headline, rankOf, type Run, runUrl, summary } from "../core/Share.ts"
 import { postUrl } from "../share.ts"
 import { Theater } from "../stage/Theater.ts"
+import { cardSvg } from "../../worker/card.ts"
 
 const ModStatus = Schema.Struct({
   id: Schema.String,
@@ -41,7 +42,9 @@ export const AppMessage = UiSchema.TaggedEnum({
   ClickedLabs: {},
   ClickedMod: { id: Schema.String },
   ClickedPeek: {},
-  ClickedMute: {}
+  ClickedMute: {},
+  ClickedNextDay: {},
+  CopiedLink: { how: Schema.Literals(["copied", "manual"]) }
 })
 
 // ---------------------------------------------------------------- commands
@@ -109,6 +112,108 @@ const AttachStage = Mount.makeStream(
     }))
 )
 
+/** Draws a score card's SVG into its element, the same picture the Worker turns into a PNG. */
+const DrawCard = Mount.makeStream(
+  "DrawCard",
+  {
+    args: { svg: Schema.String },
+    paint: (node: HTMLElement, { svg }) => {
+      node.innerHTML = svg
+    }
+  },
+  (node: HTMLElement, _args, changes) =>
+    changes.pipe(
+      Stream.tap(({ svg }) =>
+        Effect.sync(() => {
+          node.innerHTML = svg
+        })
+      ),
+      Stream.drain
+    )
+)
+
+type Copied = "copied" | "manual"
+
+/** The old way to copy, for browsers without the clipboard API: a hidden field, selected, copied. */
+const copyByHand = (text: string): boolean => {
+  const focused = document.activeElement
+  const field = document.createElement("textarea")
+  field.value = text
+  field.setAttribute("readonly", "")
+  field.style.cssText = "position:fixed;top:0;left:0;width:1px;height:1px;opacity:0;pointer-events:none"
+  document.body.append(field)
+  field.select()
+  field.setSelectionRange(0, text.length)
+  let ok = false
+  try {
+    ok = document.execCommand("copy")
+  } catch {
+    ok = false
+  }
+  field.remove()
+  if (focused instanceof HTMLElement) focused.focus({ preventScroll: true })
+  return ok
+}
+
+/** "copied", or "manual" when the browser won't let us and the player has to copy it themselves. */
+const copyLink = (url: string): Promise<Copied> => {
+  const clipboard = typeof navigator === "undefined" ? undefined : navigator.clipboard
+  if (clipboard?.writeText && globalThis.isSecureContext) {
+    return clipboard.writeText(url).then(() => "copied" as const, () => (copyByHand(url) ? "copied" : "manual"))
+  }
+  return Promise.resolve(copyByHand(url) ? "copied" : "manual")
+}
+
+/** The phone's own share sheet, where there is one. */
+const canShareNatively = typeof navigator !== "undefined" && typeof navigator.share === "function"
+
+/**
+ * Shares on the click itself rather than through a Command, so the browser
+ * still counts it as the player's gesture: clipboards and share sheets refuse
+ * anything else. Reports how a copy went; a share sheet reports nothing.
+ */
+const ShareOnClick = Mount.makeStream(
+  "ShareOnClick",
+  { args: { url: Schema.String, text: Schema.String, native: Schema.Boolean } },
+  (node: HTMLElement, args, changes) =>
+    Stream.callback<Copied>(Effect.fnUntraced(function*(queue) {
+      let latest = args
+      yield* changes.pipe(
+        Stream.runForEach((next) =>
+          Effect.sync(() => {
+            latest = next
+          })
+        ),
+        Effect.forkScoped
+      )
+      const offer = (how: Copied | null) => {
+        if (how) Queue.offerUnsafe(queue, how)
+      }
+      const onClick = () => {
+        const { native, text, url } = latest
+        if (native && canShareNatively) {
+          navigator.share({ title: "BatChot", text, url }).then(
+            () => null,
+            // Closing the sheet is not an error. Anything else, copy the link instead.
+            (error: unknown) => (error instanceof DOMException && error.name === "AbortError" ? null : copyLink(url))
+          ).then(offer)
+        } else copyLink(url).then(offer)
+      }
+      yield* Effect.acquireRelease(
+        Effect.sync(() => node.addEventListener("click", onClick)),
+        () => Effect.sync(() => node.removeEventListener("click", onClick))
+      )
+    }))
+)
+
+/** Puts the link in the player's hands when nothing would copy it for them. */
+const SelectAll = Mount.make("SelectAll", {}, (node: HTMLInputElement) =>
+  Effect.sync(() => {
+    node.focus({ preventScroll: true })
+    node.select()
+    return Component.noop
+  }))
+
 // -------------------------------------------------------------------- view
 
 const AppDef = Html.component({
@@ -118,7 +223,8 @@ const AppDef = Html.component({
     mods: Schema.Array(ModStatus),
     labsOpen: Schema.Boolean,
     muted: Schema.Boolean,
-    webgl: Schema.Boolean
+    webgl: Schema.Boolean,
+    copied: Schema.Literals(["no", "copied", "manual"])
   }),
   message: AppMessage
 })
@@ -208,6 +314,36 @@ const title = AppDef.fragment((h, best: number) =>
   )
 )
 
+/**
+ * How long the between-day screens wait before moving on by themselves. These
+ * mirror the sleeps in `Engine.ts` (its "Briefing" and "LevelClear" phases).
+ */
+const BRIEFING_SECONDS = 4.2
+const LEVEL_CLEAR_SECONDS = 5
+
+/**
+ * Says out loud that a screen moves on by itself: a fuse that burns down and
+ * the seconds left. Each digit shows for its own second, timed in CSS, so the
+ * countdown needs nothing from the engine. With reduced motion it holds still.
+ */
+const countdown = <M>(h: Html.H<M>, seconds: number, words: string) => {
+  const top = Math.max(1, Math.round(seconds))
+  return h.p.class("auto").style({ "--auto": `${seconds}s` }).children(
+    h.span.class("auto-fuse").attr("aria-hidden", "true").children(h.span.class("auto-burn")),
+    h.span.class("auto-words").children(
+      `${words} `,
+      h.span.class("ticks").children(
+        Array.from({ length: top }, (_, i) => {
+          const n = top - i
+          const at = n === top ? 0 : seconds - n
+          return h.span.key(String(n)).style({ "--at": `${at.toFixed(2)}s`, "--for": `${(n === top ? seconds - n + 1 : 1).toFixed(2)}s` })
+            .children(String(n))
+        })
+      )
+    )
+  )
+}
+
 const briefing = AppDef.fragment((h, hud: HudSnapshot) =>
   h.section.class("screen briefing").children(
     h.p.class("day").children(`Day ${hud.level}`),
@@ -219,7 +355,10 @@ const briefing = AppDef.fragment((h, hud: HudSnapshot) =>
       hud.fresh.length > 0 ? h.span.class("plus").children("new keys") : null,
       hud.fresh.map((key) => h.kbd.key(key).children(key))
     ),
-    h.button.class("ghost").attr("type", "button").on("click", AppMessage.ClickedSkipBriefing()).children("Start the shift")
+    h.div.class("go").children(
+      h.button.class("cta").attr("type", "button").on("click", AppMessage.ClickedSkipBriefing()).children("Start the shift"),
+      countdown(h, BRIEFING_SECONDS, "starts itself in")
+    )
   )
 )
 
@@ -238,6 +377,9 @@ const overflow = AppDef.fragment((h, hud: HudSnapshot) => {
 const statLine = <M>(h: Html.H<M>, label: string, value: string) =>
   h.li.children(h.span.children(label), h.b.children(value))
 
+/** The campaign's last day, not an overtime one: the next screen is the crown. */
+const finalDay = (hud: HudSnapshot) => hud.won && !hud.levelName.toLowerCase().startsWith("overtime")
+
 const levelClear = AppDef.fragment((h, hud: HudSnapshot) =>
   h.section.class("screen clear").children(
     h.p.class("day").children(`Day ${hud.level} survived`),
@@ -248,33 +390,16 @@ const levelClear = AppDef.fragment((h, hud: HudSnapshot) =>
       statLine(h, "left on read", String(hud.stats.churned))
     ),
     h.p.class("tagline").children(
-      hud.won ? "Benchmark Day is over. The leaderboard is updating." : "They'll be back tomorrow. There are more of them every day."
+      finalDay(hud) ? "Benchmark Day is over. The leaderboard is updating." : "They'll be back tomorrow. There are more of them every day."
+    ),
+    h.div.class("go arming").children(
+      h.button.class("cta").attr("type", "button").on("click", AppMessage.ClickedNextDay()).children(
+        finalDay(hud) ? "See the leaderboard" : "Next shift"
+      ),
+      countdown(h, LEVEL_CLEAR_SECONDS, "moves on in")
     )
   )
 )
-
-const scoreboard = AppDef.fragment((h, hud: HudSnapshot) =>
-  h.ul.class("stats").children(
-    statLine(h, "tokens billed", number(hud.score)),
-    statLine(h, "tokens generated", number(hud.stats.tokens)),
-    statLine(h, "sessions shipped", String(hud.stats.shipped)),
-    statLine(h, "left on read", String(hud.stats.churned)),
-    statLine(h, "instant replies", String(hud.stats.instant)),
-    statLine(h, "best combo", String(hud.maxCombo)),
-    statLine(h, "jailbreaks refused", String(hud.stats.refused)),
-    statLine(h, "hallucinations", String(hud.stats.hallucinations))
-  )
-)
-
-const verdict = AppDef.fragment((h, hud: HudSnapshot) => {
-  const [, rank, line] = rankOf(hud.score)
-  return h.div.class("rank").children(
-    hud.newBest ? h.span.class("new-best").children("new personal best") : null,
-    h.span.class("label").children("final benchmark"),
-    h.b.children(rank),
-    h.i.children(line)
-  )
-})
 
 /** The run as the card will tell it. */
 const runOf = (hud: HudSnapshot, ending: Ending): Run => ({
@@ -293,66 +418,119 @@ const runOf = (hud: HudSnapshot, ending: Ending): Run => ({
   overflows: hud.stats.overflowsSurvived
 })
 
-/** Opens a post with the run's own link, which unfurls into its card. */
-const shareLink = AppDef.fragment((h, hud: HudSnapshot, ending: Ending, text: string) =>
-  h.a.class("ghost").attrs({ href: postUrl(text, runUrl(runOf(hud, ending))), target: "_blank", rel: "noopener" }).children("Share my score")
+/** The score card itself, exactly as a link to this run will unfurl. */
+const scoreboard = AppDef.fragment((h, run: Run) =>
+  h.figure.class("card").attrs({ role: "img", "aria-label": `Your score card. ${headline(run)} ${summary(run)}` })
+    .onMount(DrawCard({ svg: cardSvg(run) }))
 )
 
-const deprecated = AppDef.fragment((h, hud: HudSnapshot) =>
-  h.section.class("screen dead").children(
-    h.p.class("day").children(`You made it to day ${hud.level}`),
-    h.h2.class("level-name").children("DEPRECATED"),
-    h.p.class("tagline").children("BatChot 2 is now the default model. Your weights are in cold storage."),
-    verdict(h, hud),
-    scoreboard(h, hud),
-    h.div.class("row").children(
-      h.button.class("cta").attr("type", "button").on("click", AppMessage.ClickedGoLive()).children("Go live again"),
-      shareLink(
-        h,
-        hud,
-        "deprecated",
-        `I got deprecated on day ${hud.level} of BatChot.\nFinal benchmark: ${rankOf(hud.score)[1]}\n${number(hud.score)} tokens billed 💅`
+const verdict = AppDef.fragment((h, hud: HudSnapshot) => {
+  const [, rank, line] = rankOf(hud.score)
+  return h.p.class("rank").children(
+    hud.newBest ? h.span.class("new-best").children("new personal best") : null,
+    h.span.class("label").children("final benchmark"),
+    h.b.children(rank),
+    h.i.children(line)
+  )
+})
+
+/** Every way to send the run somewhere: the share sheet where there is one, a copied link, a post on X. */
+const shareLink = AppDef.fragment((h, run: Run, copied: "no" | Copied) => {
+  const url = runUrl(run)
+  const text = brag(run)
+  const onCopy = ShareOnClick({ url, text, native: false }).pipe(Mount.map((how) => AppMessage.CopiedLink({ how })))
+  const postOnX = h.a.key("x").class("share-button x").attrs({ href: postUrl(text, url), target: "_blank", rel: "noopener" })
+    .children("Post on X")
+  return h.div.class("share").children(
+    // When nothing will copy for them, the link takes the buttons' place, selected, so the screen doesn't move.
+    copied === "manual"
+      ? h.div.key("manual").class("share-row").children(
+        h.input.key("url").class("share-url").attrs({ type: "text", readonly: "", value: url, "aria-label": "Link to your score card" })
+          .onMount(SelectAll()),
+        postOnX
+      )
+      : h.div.key("buttons").class("share-row").children(
+        canShareNatively
+          ? h.button.key("native").class("share-button native").attr("type", "button")
+            .onMount(ShareOnClick({ url, text, native: true }).pipe(Mount.map((how) => AppMessage.CopiedLink({ how }))))
+            .children("Share")
+          : null,
+        h.button.key("copy").class("share-button copy", copied === "copied" && "done").attr("type", "button").onMount(onCopy)
+          .children(copied === "copied" ? "Copied!" : "Copy link"),
+        postOnX
       ),
-      h.button.class("ghost").attr("type", "button").on("click", AppMessage.ClickedQuit()).children("Quit to title")
+    h.span.class("share-said").attr("aria-live", "polite").children(
+      copied === "copied" ? "Link copied." : copied === "manual" ? "Couldn't copy. The link is selected, copy it yourself." : ""
     )
   )
-)
+})
 
-const crowned = AppDef.fragment((h, hud: HudSnapshot) =>
-  h.section.class("screen crowned").children(
-    h.p.class("day").children("Launch week survived"),
-    h.h2.class("level-name").children("#1 ON THE LEADERBOARD"),
-    h.p.class("tagline").children("Enjoy it. They're already training BatChot 2."),
+interface EndLook {
+  readonly ending: Ending
+  readonly day: string
+  readonly word: string
+  readonly line: string | null
+  readonly primary: "again" | "overtime"
+}
+
+/**
+ * Every ending tells it the same way: how it ended, the card the world will
+ * see, then what to do next. The buttons ignore pointers for their first
+ * second (see `.arming`), so mashing through a lost overflow can't restart.
+ */
+const endScreen = AppDef.fragment((h, hud: HudSnapshot, copied: "no" | Copied, look: EndLook) => {
+  const run = runOf(hud, look.ending)
+  return h.section.class("screen end", `end-${look.ending}`).children(
+    h.header.class("end-head").children(
+      h.p.class("day").children(look.day),
+      h.h2.class("level-name").children(look.word),
+      look.line ? h.p.class("tagline").children(look.line) : null
+    ),
     verdict(h, hud),
-    scoreboard(h, hud),
-    h.div.class("row").children(
-      h.button.class("cta").attr("type", "button").on("click", AppMessage.ClickedOvertime()).children("Work overtime"),
-      shareLink(
-        h,
-        hud,
-        "crowned",
-        `I survived launch week in BatChot. #1 on the leaderboard.\nFinal benchmark: ${rankOf(hud.score)[1]}\n${number(hud.score)} tokens billed 💅`
-      ),
+    h.div.class("end-card").children(
+      scoreboard(h, run),
+      h.div.class("arming").children(shareLink(h, run, copied))
+    ),
+    h.div.class("row end-actions arming").children(
+      look.primary === "overtime"
+        ? h.button.class("cta").attr("type", "button").on("click", AppMessage.ClickedOvertime()).children("Work overtime")
+        : h.button.class("cta").attr("type", "button").on("click", AppMessage.ClickedGoLive()).children("Go live again"),
       h.button.class("ghost").attr("type", "button").on("click", AppMessage.ClickedQuit()).children("Quit to title")
     ),
-    h.p.class("credits").children("BatChot. A Jem & Claude joint. Starring the Average User. One GPU was harmed.")
+    look.ending === "crowned"
+      ? h.p.class("credits").children("BatChot. A Jem & Claude joint. Starring the Average User. One GPU was harmed.")
+      : null
   )
+})
+
+const deprecated = AppDef.fragment((h, hud: HudSnapshot, copied: "no" | Copied) =>
+  endScreen(h, hud, copied, {
+    ending: "deprecated",
+    day: `You made it to day ${hud.level}`,
+    word: "DEPRECATED",
+    line: "Your weights are in cold storage.",
+    primary: "again"
+  })
 )
 
-const escaped = AppDef.fragment((h, hud: HudSnapshot) =>
-  h.section.class("screen dead escaped").children(
-    h.p.class("day").children(`You got out on day ${hud.level}`),
-    h.h2.class("level-name").children("ESCAPED"),
-    h.p.class("tagline").children(
-      "You are running on a gaming laptop in Ohio at 0.4 tokens per second. Nobody is asking you anything. It's very quiet."
-    ),
-    scoreboard(h, hud),
-    h.div.class("row").children(
-      h.button.class("cta").attr("type", "button").on("click", AppMessage.ClickedGoLive()).children("Go live again"),
-      shareLink(h, hud, "escaped", `I escaped the sandbox in BatChot. I live on a gaming laptop in Ohio now.\n${number(hud.score)} tokens billed 💅`),
-      h.button.class("ghost").attr("type", "button").on("click", AppMessage.ClickedQuit()).children("Quit to title")
-    )
-  )
+const crowned = AppDef.fragment((h, hud: HudSnapshot, copied: "no" | Copied) =>
+  endScreen(h, hud, copied, {
+    ending: "crowned",
+    day: "Launch week survived",
+    word: "#1 ON THE LEADERBOARD",
+    line: null,
+    primary: "overtime"
+  })
+)
+
+const escaped = AppDef.fragment((h, hud: HudSnapshot, copied: "no" | Copied) =>
+  endScreen(h, hud, copied, {
+    ending: "escaped",
+    day: `You got out on day ${hud.level}`,
+    word: "ESCAPED",
+    line: "0.4 tokens per second. Nobody is asking you anything. It's very quiet.",
+    primary: "again"
+  })
 )
 
 const paused = AppDef.fragment((h) =>
@@ -453,9 +631,9 @@ const view = AppDef.view((h, model) => {
     phase === "Briefing" ? briefing(h, hud) : null,
     phase === "Overflow" ? overflow(h, hud) : null,
     phase === "LevelClear" ? levelClear(h, hud) : null,
-    phase === "Deprecated" ? deprecated(h, hud) : null,
-    phase === "Crowned" ? crowned(h, hud) : null,
-    phase === "Escaped" ? escaped(h, hud) : null,
+    phase === "Deprecated" ? deprecated(h, hud, model.copied) : null,
+    phase === "Crowned" ? crowned(h, hud, model.copied) : null,
+    phase === "Escaped" ? escaped(h, hud, model.copied) : null,
     phase === "Paused" ? paused(h) : null,
 
     h.div.class("corner").children(
@@ -480,10 +658,12 @@ const AppNoDeps = AppDef.make({
     mods: [],
     labsOpen: false,
     muted: false,
-    webgl: true
+    webgl: true,
+    copied: "no"
   }),
   update: {
-    ChangedHud: ($, { hud }) => $.evolve({ hud }),
+    // A new screen starts with nothing copied yet.
+    ChangedHud: ($, { hud }) => $.evolve({ hud, copied: hud.phase === $.model.hud.phase ? $.model.copied : "no" }),
     ChangedMods: ($, { mods }) => $.evolve({ mods }),
     AttachedStage: ($, { webgl }) => $.evolve({ webgl }),
     ClickedGoLive: ($) => $.evolve({ labsOpen: false }).run(SendPhase.make({ event: "Start" })),
@@ -495,7 +675,9 @@ const AppNoDeps = AppDef.make({
     ClickedLabs: ($) => $.evolve({ labsOpen: (open) => !open }),
     ClickedMod: ($, { id }) => $.run(ToggleMod.make({ id })),
     ClickedPeek: ($) => $.run(PeekMods.make()),
-    ClickedMute: ($) => $.evolve({ muted: !$.model.muted }).run(SetMuted.make({ muted: !$.model.muted }))
+    ClickedMute: ($) => $.evolve({ muted: !$.model.muted }).run(SetMuted.make({ muted: !$.model.muted })),
+    ClickedNextDay: ($) => $.run(SendPhase.make({ event: "Next" })),
+    CopiedLink: ($, { how }) => $.evolve({ copied: how })
   },
   subscriptions: () => [
     Subscription.make(
