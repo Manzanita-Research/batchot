@@ -28,6 +28,7 @@ import {
   type Turn,
   EARLY,
   emptyStats,
+  holdSeconds,
   initialState,
   INSTANT,
   KEY_BY_ID,
@@ -36,6 +37,7 @@ import {
   nextRandom,
   pick,
   spb,
+  TAP_SECONDS,
   TURBO
 } from "./Model.ts"
 
@@ -195,6 +197,9 @@ const HANDLES = [
 
 /** How long you get to mash your way out of a full context window. */
 export const OVERFLOW_SECONDS = 8
+
+/** A first press streams this many seconds of the reply at once. */
+const BURST_SECONDS = 0.14
 
 const FALLBACK_KIND: KindDef = { id: "chat", name: "Chat", glyph: "💬", color: "#27e0ff" }
 
@@ -536,28 +541,38 @@ export class Engine extends Context.Service<Engine, {
       }
 
       const start = (session: Session, via: string) => {
+        const def = s.def!
         const turn = session.turns[session.turn]!
+        const first = !session.started
         session.via = via
-        if (!session.started && session.fixture) {
-          // Furniture doesn't judge how fast you got to it.
-          session.started = true
-          emit({ _tag: "ReplyStarted", session, grade: "quick", ttft: 0 })
+        if (first) {
+          // The first press is worth a burst, so a one-word answer is a tap.
+          // Pressing again after letting go streams only while held, so
+          // tapping a long reply is never faster than holding it.
+          const tap = turn.mode === "reply" && holdSeconds(turn.tokens, def.tps, session.turbo) < TAP_SECONDS
+          const burst = Math.min(turn.tokens - session.progress, tap ? Infinity : rate(session, def) * BURST_SECONDS)
+          session.progress += burst
+          s.stats.tokens += burst
+          addScore(burst * (session.turbo ? 2 : 1))
         }
-        if (!session.started) {
-          session.started = true
-          const grade: Grade = session.waited <= INSTANT ? "instant" : session.waited <= spb(s.def!) * 1.5 ? "quick" : "late"
-          if (grade === "instant") s.stats.instant += 1
-          if (grade !== "late") addCombo()
-          addScore(grade === "instant" ? 120 : grade === "quick" ? 40 : 0)
-          judge(grade, session.key)
-          emit({ _tag: "ReplyStarted", session, grade, ttft: session.waited })
-        }
-        // A press is worth a burst, so a one-word answer is a tap.
-        const burst = Math.min(turn.tokens - session.progress, rate(session, s.def!) * 0.14)
-        session.progress += burst
-        s.stats.tokens += burst
-        addScore(burst * (session.turbo ? 2 : 1))
+        // Streaming before anyone hears it started, so the held note can tell.
         mark(session, turn.mode === "agent" ? "running" : "streaming")
+        if (first) {
+          session.started = true
+          if (session.fixture) {
+            // Furniture doesn't judge how fast you got to it.
+            emit({ _tag: "ReplyStarted", session, grade: "quick", ttft: 0 })
+          } else {
+            const grade: Grade = session.waited <= INSTANT ? "instant" : session.waited <= spb(def) * 1.5 ? "quick" : "late"
+            if (grade === "instant") s.stats.instant += 1
+            if (grade !== "late") addCombo()
+            addScore(grade === "instant" ? 120 : grade === "quick" ? 40 : 0)
+            judge(grade, session.key)
+            emit({ _tag: "ReplyStarted", session, grade, ttft: session.waited })
+          }
+        }
+        // However short the press, a reply that is all there is done.
+        if (turn.mode === "reply" && session.status === "streaming" && session.progress >= turn.tokens) finish(session, def)
       }
 
       const trapHit = (session: Session, def: LevelDef, viaAsk: boolean) => {
@@ -597,6 +612,8 @@ export class Engine extends Context.Service<Engine, {
             if (s.t >= session.due) arrive(session)
             return
           case "waiting": {
+            // A reply that is all there already is done, whoever let go of it.
+            if (turn.mode === "reply" && session.started && session.progress >= turn.tokens) return finish(session, def)
             session.waited += dt
             if (session.waited < turn.patience * beat) return
             if (turn.mode !== "trap") return churn(session, def)
@@ -843,20 +860,22 @@ export class Engine extends Context.Service<Engine, {
         return endlessLevel(level - (campaign?.length ?? 0), campaign ? 6 : 0)
       }
 
+      /** Every phase starts with nothing held: let go of the keys and pause what they were streaming. */
       const releaseAll = () => {
+        const held = Object.keys(s.held).filter((key) => s.held[key])
         s.held = {}
+        for (const raw of held) emit({ _tag: "KeyUp", key: logical(raw) })
         for (const session of s.sessions) {
-          if (session.status === "streaming") {
-            session.via = ""
-            mark(session, "waiting")
-          }
+          if (session.status !== "streaming") continue
+          session.via = ""
+          mark(session, "waiting")
+          emit({ _tag: "ReplyPaused", session })
         }
       }
 
       const setPhase = (to: PhaseTag) => {
         const from = s.phase
         s.phase = to
-        releaseAll()
         emit({ _tag: "PhaseChanged", from, to })
       }
 
@@ -887,6 +906,8 @@ export class Engine extends Context.Service<Engine, {
 
       const enter = (next: Phase, _from: Phase | undefined): Effect.Effect<void, never, Scope.Scope> =>
         Effect.gen(function*() {
+          // Before any session is dropped, so nothing is left drawn as held or sounding.
+          releaseAll()
           switch (next._tag) {
             case "Title": {
               clearWall()
