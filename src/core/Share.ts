@@ -10,6 +10,9 @@
 /** Where the game lives. "Share my score" and every card link start here. */
 export const SITE = "https://batchot.manzanita.dev"
 
+/** The address as people type it: no scheme, no trailing slash. Printed on every card. */
+export const HOST = SITE.replace(/^[a-z]+:\/\//, "").replace(/\/+$/, "")
+
 export type Ending = "deprecated" | "crowned" | "escaped"
 
 export interface Run {
@@ -116,6 +119,17 @@ export const rapSheet = (run: Run): ReadonlyArray<readonly [string, string]> => 
     [run.combo, comma(run.combo), "best combo"]
   ]
   return lines.filter(([count]) => count > 0).map(([, number, label]) => [number, label] as const)
+}
+
+/** What the player says when they post a run: the share sheet's text and the X post's. */
+export const brag = (run: Run): string => {
+  const [, rank] = rankOf(run.score)
+  const billed = `${comma(run.score)} tokens billed 💅`
+  return run.ending === "crowned"
+    ? `I survived launch week in BatChot. #1 on the leaderboard.\nFinal benchmark: ${rank}\n${billed}`
+    : run.ending === "escaped"
+    ? `I escaped the sandbox in BatChot. I live on a gaming laptop in Ohio now.\nFinal benchmark: ${rank}\n${billed}`
+    : `I got deprecated on day ${run.level} of BatChot.\nFinal benchmark: ${rank}\n${billed}`
 }
 
 /** The same thing as a sentence, for link previews that only show text. */

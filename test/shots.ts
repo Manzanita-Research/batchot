@@ -3,6 +3,11 @@
  *
  *   node --experimental-strip-types test/shots.ts --out shots/after
  *   node --experimental-strip-types test/shots.ts --out shots/after --only title,labs --phone
+ *   node --experimental-strip-types test/shots.ts --out shots/after --short
+ *
+ * Sizes: a 1440×900 desktop by default, `--short` for a 1280×640 laptop
+ * window, `--phone` for a 390×844 touch screen. Each picture is named after its
+ * screen, with `-short` or `-phone` on the end.
  *
  * The browser comes from `test/browser.ts`: the installed stable Chrome with its
  * sandbox on, one run at a time.
@@ -19,16 +24,18 @@ const arg = (name: string): string | undefined => {
 const out = resolve(arg("out") ?? "shots")
 const only = arg("only")?.split(",")
 const phone = process.argv.includes("--phone")
+const short = !phone && process.argv.includes("--short")
+const suffix = phone ? "-phone" : short ? "-short" : ""
 mkdirSync(out, { recursive: true })
 
-const { page, close } = await open({ phone })
+const { page, close } = await open({ phone, ...(short ? { viewport: { width: 1280, height: 640 } } : {}) })
 
 const wait = (ms: number) => page.waitForTimeout(ms)
 const send = (event: string) => page.evaluate((e) => (globalThis as any).batchot.phase.sendUnsafe(e), event)
 const phase = () => page.evaluate(() => (globalThis as any).batchot.state.phase as string)
 const shot = async (name: string) => {
   if (only && !only.includes(name)) return
-  await page.screenshot({ path: `${out}/${name}${phone ? "-phone" : ""}.jpg`, type: "jpeg", quality: 82 })
+  await page.screenshot({ path: `${out}/${name}${suffix}.jpg`, type: "jpeg", quality: 82 })
   console.log("shot:", name)
 }
 
@@ -58,6 +65,24 @@ const begin = async () => {
   await send("Start")
   await wait(700)
 }
+
+/**
+ * Dresses the run on screen up as a long, eventful one, so the card is shown
+ * with real numbers in every row. Only the numbers change, not the phase.
+ */
+const stageBigRun = () =>
+  page.evaluate(() => {
+    const e = (globalThis as any).batchot
+    const s = e.state
+    s.score = 1_284_650
+    s.maxCombo = 87
+    Object.assign(s.stats, {
+      shipped: 412, churned: 23, refused: 61, hallucinations: 9,
+      darts: 44, posts: 130, caught: 3, leaked: 17, overflowsSurvived: 5
+    })
+    s.fx["newBest"] = 1
+    e.touch()
+  })
 
 await wait(1500)
 await shot("title")
@@ -98,6 +123,31 @@ await page.waitForFunction(() => (globalThis as any).batchot.state.phase === "De
 await wait(1500)
 await shot("deprecated")
 
+// The same screen after a long run, then with its link copied.
+await stageBigRun()
+await wait(400)
+await shot("deprecated-big")
+await page.locator(".share-button.copy").click()
+await wait(500)
+await shot("deprecated-copied")
+
+// And on a browser that won't copy at all: the link is handed over, selected.
+await page.evaluate(() => {
+  Object.defineProperty(navigator, "clipboard", { value: undefined, configurable: true })
+  document.execCommand = () => false
+})
+await send("Start")
+await wait(300)
+await send("Go")
+await wait(300)
+await send("Escape")
+await wait(1200)
+await page.locator(".share-button.copy").click()
+await wait(500)
+await shot("escaped-nocopy")
+
+await send("Quit")
+await wait(400)
 await begin()
 await send("Go")
 await startBot(page)
@@ -108,16 +158,21 @@ await wait(1500)
 await shot("levelclear")
 
 // Skip ahead through the week to the crown.
-for (let day = 0; day < 8 && (await phase()) !== "Crowned"; day++) {
+for (let day = 0; day < 10; day++) {
   await send("Next")
   await wait(400)
+  if ((await phase()) === "Crowned") break
   await send("Go")
   await wait(400)
   if (day === 3) await shot("playing-late")
   await send("LevelDone")
   await wait(400)
+  if ((await page.locator(".clear .cta").textContent())?.includes("leaderboard")) {
+    await wait(1000)
+    await shot("levelclear-final")
+  }
 }
-await send("Next")
+await stageBigRun()
 await wait(1500)
 await shot("crowned")
 
