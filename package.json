@@ -9,7 +9,7 @@
     "deploy": "alchemy deploy --stage prod",
     "deploy:preview": "alchemy deploy",
     "check": "tsc --noEmit",
-    "test": "node --experimental-strip-types test/headless.ts && node --experimental-strip-types test/share.ts",
+    "test": "node --experimental-strip-types test/headless.ts && node --experimental-strip-types test/share.ts && node --experimental-strip-types test/worker.ts",
     "sim": "node --experimental-strip-types test/humans.ts",
     "shots": "node --experimental-strip-types test/shots.ts"
   },
