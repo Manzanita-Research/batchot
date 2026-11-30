@@ -148,6 +148,8 @@ export class Theater extends Context.Service<Theater, {
       const engine = yield* Engine
       const sound = new Sound()
       let stage: Stage | null = null
+      /** Says so while the graphics card has taken the picture away. */
+      let notice: HTMLElement | null = null
 
       yield* Effect.acquireRelease(
         Effect.sync(() =>
@@ -166,6 +168,16 @@ export class Theater extends Context.Service<Theater, {
         ;(globalThis as { film?: unknown }).film = makeFilm(engine, sound, () => stage)
       }
 
+      // A hidden tab goes quiet, and doesn't hold the phone's audio while it is in a pocket.
+      yield* Effect.acquireRelease(
+        Effect.sync(() => {
+          const hide = () => sound.setHidden(document.hidden)
+          document.addEventListener("visibilitychange", hide)
+          return hide
+        }),
+        (hide) => Effect.sync(() => document.removeEventListener("visibilitychange", hide))
+      )
+
       // The one loop: step the game, then the music, then the picture.
       yield* Effect.acquireRelease(
         Effect.sync(() => {
@@ -175,6 +187,8 @@ export class Theater extends Context.Service<Theater, {
           const frame = (now: number) => {
             const dt = (now - last) / 1000
             last = now
+            // With no picture there is nothing to play by. Hold the game until it comes back.
+            if (stage?.contextLost && engine.state.phase === "Playing") engine.phase.sendUnsafe("Pause")
             engine.frame(dt)
             sound.update(engine.state)
             stage?.render(engine.state, Math.min(dt, 0.1))
@@ -193,7 +207,29 @@ export class Theater extends Context.Service<Theater, {
           Effect.acquireRelease(
             Effect.sync(() => {
               try {
-                stage = new Stage(canvas)
+                stage = new Stage(canvas, (lost) => {
+                  notice?.remove()
+                  notice = null
+                  if (!lost) return
+                  if (engine.state.phase === "Playing") engine.phase.sendUnsafe("Pause")
+                  notice = document.createElement("p")
+                  notice.className = "no-webgl"
+                  notice.setAttribute("role", "status")
+                  // Under the pause screen's buttons, not across its title.
+                  Object.assign(notice.style, {
+                    zIndex: "50",
+                    opacity: "1",
+                    top: "auto",
+                    bottom: "14%",
+                    transform: "translateX(-50%)",
+                    padding: "0.6em 1.1em",
+                    borderRadius: "0.8em",
+                    background: "rgba(22, 6, 44, 0.88)",
+                    color: "#fff"
+                  })
+                  notice.textContent = "The graphics card dropped the picture. The game is paused until it comes back."
+                  ;(canvas.parentElement ?? document.body).append(notice)
+                })
                 return true
               } catch (error) {
                 console.warn("BatChot: no WebGL, running without the 3D stage", error)
@@ -202,6 +238,8 @@ export class Theater extends Context.Service<Theater, {
             }),
             () =>
               Effect.sync(() => {
+                notice?.remove()
+                notice = null
                 stage?.dispose()
                 stage = null
               })

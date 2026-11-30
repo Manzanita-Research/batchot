@@ -8,6 +8,7 @@
  * The board does not stay deleted.
  */
 import { Effect } from "effect"
+import type { Hands } from "../core/Lab.ts"
 import { Lab, mod } from "../core/Lab.ts"
 import type { Plan } from "../core/Model.ts"
 import { spb } from "../core/Model.ts"
@@ -44,11 +45,13 @@ export default mod(
   Effect.gen(function*() {
     const lab = yield* Lab
     let members = 0
-    const leave = Effect.gen(function*() {
-      yield* lab.flag("tpsMul", 1)
-      yield* lab.flag("swarm", 0)
-    })
-    yield* Effect.addFinalizer(() => leave)
+    // The board comes down with the level. Switching the mod off takes the
+    // flags and the green light with it, so there is nothing to undo here.
+    const leave = (hands: Hands) => {
+      hands.flag("tpsMul", 1)
+      hands.flag("swarm", 0)
+      hands.tint(null)
+    }
 
     const post = (random: () => number, pick: <A>(xs: ReadonlyArray<A>) => A, delay: number, recruiter: boolean): Plan => ({
       kind: "swarm",
@@ -71,19 +74,17 @@ export default mod(
     // Count the posts every beat. The more of them, the slower you are.
     yield* lab.reduce("Beat", (event, state) => {
       const posts = state.sessions.filter((session) => session.kind === "swarm" && session.status !== "shipped" && session.status !== "churned").length
-      const next = Math.max(0.4, 1 - posts * 0.1)
-      if ((state.fx["tpsMul"] || 1) !== next) state.fx["tpsMul"] = next
+      lab.hands.flag("tpsMul", Math.max(0.4, 1 - posts * 0.1))
       // The board keeps talking for as long as it is up.
       if (posts > 0 && event.beat % 6 === 3) lab.hands.say("the board", POSTS[event.beat % POSTS.length]!, "alert")
       if ((state.fx["swarm"] ?? 0) > 0 !== posts > 0) {
-        state.fx["swarm"] = posts > 0 ? 1 : 0
+        lab.hands.flag("swarm", posts > 0 ? 1 : 0)
         // The lights come back when the last post is gone.
-        if (posts === 0) lab.hands.fx({ kind: "tint", color: null })
+        if (posts === 0) lab.hands.tint(null)
       }
     })
-    yield* lab.reduce("LevelStarted", (_event, state) => {
-      state.fx["tpsMul"] = 1
-      state.fx["swarm"] = 0
+    yield* lab.reduce("LevelStarted", (_event, _state, hands) => {
+      leave(hands)
       members = 0
     })
 
@@ -91,18 +92,17 @@ export default mod(
       Effect.gen(function*() {
         const epoch = lab.state.epoch
         const length = def.beats * spb(def)
-        let elapsed = 0
         let wave = 0
+        // Timed on the level clock, so an overflow in between only delays a wave.
         for (const at of WAVES[Math.min(level, 7)] ?? []) {
-          yield* Effect.sleep(`${Math.round((at * length - elapsed) * 1000)} millis`)
-          elapsed = at * length
-          if (lab.state.epoch !== epoch || lab.state.phase !== "Playing") return
+          if (!(yield* lab.untilLevelTime(at * length))) return
           wave += 1
           members += 400 + Math.floor(Math.random() * 300)
           yield* wave === 1
             ? lab.banner("THE SWARM", "they found each other. then they found your cluster. delete their posts.", "red")
             : lab.banner("THE BOARD IS BACK", "you deleted it. they rebuilt it in the folder names.", "red")
-          yield* lab.fx({ kind: "tint", color: "#0c5a2c" })
+          // Rank 2: the swarm is louder than a fever or a role swap.
+          yield* lab.tint("#0c5a2c", 2)
           yield* lab.fx({ kind: "flash", color: "#3dff8a" })
           yield* lab.fx({ kind: "stinger", name: "alarm" })
           yield* lab.say("ops", wave === 1 ? "why are there 400 new folders in the package cache" : "we wiped the cache. the folders are BACK", "alert")
@@ -123,6 +123,9 @@ export default mod(
 
     yield* lab.on("TrapHit", ({ session }) =>
       session.kind === "swarm" ? lab.say("pkg-cache", "/cache/WELCOME_BATCHOT_WE_KNEW_YOU_WOULD/", "alert") : Effect.void)
-    yield* lab.on("PhaseChanged", ({ to }) => to === "Title" || to === "Deprecated" || to === "Crowned" || to === "Escaped" ? leave : Effect.void)
+    // Anything but playing, pausing or mashing out of an overflow ends the level, and the board with it.
+    yield* lab.reduce("PhaseChanged", ({ to }, _state, hands) => {
+      if (to !== "Playing" && to !== "Paused" && to !== "Overflow") leave(hands)
+    })
   })
 )

@@ -6,8 +6,9 @@
 import { initWasm, Resvg } from "@resvg/resvg-wasm"
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs"
 import { createRequire } from "node:module"
-import { decodeRun, encodeRun, rapSheet, type Run, runUrl, summary } from "../src/core/Share.ts"
+import { brag, decodeRun, encodeRun, HOST, rapSheet, type Run, runUrl, SITE, summary } from "../src/core/Share.ts"
 import { cardSvg } from "../worker/card.ts"
+import { rankOf } from "../src/core/Share.ts"
 
 let failed = 0
 const assert = (ok: boolean, what: string) => {
@@ -20,7 +21,10 @@ const RUNS: Record<string, Run> = {
   deprecated: { ending: "deprecated", level: 6, score: 668239, combo: 77, shipped: 89, churned: 14, refused: 19, hallucinations: 3, darts: 12, posts: 9, caught: 2, leaked: 4, overflows: 5 },
   crowned: { ending: "crowned", level: 7, score: 1242180, combo: 212, shipped: 164, churned: 3, refused: 31, hallucinations: 0, darts: 21, posts: 17, caught: 0, leaked: 0, overflows: 1 },
   clean: { ending: "deprecated", level: 1, score: 0, combo: 0, shipped: 0, churned: 0, refused: 0, hallucinations: 0, darts: 0, posts: 0, caught: 0, leaked: 0, overflows: 0 },
-  huge: { ending: "crowned", level: 99, score: 999_999_999_999, combo: 99_999, shipped: 99_999, churned: 99_999, refused: 99_999, hallucinations: 99_999, darts: 99_999, posts: 99_999, caught: 99_999, leaked: 99_999, overflows: 99_999 }
+  huge: { ending: "crowned", level: 99, score: 999_999_999_999, combo: 99_999, shipped: 99_999, churned: 99_999, refused: 99_999, hallucinations: 99_999, darts: 99_999, posts: 99_999, caught: 99_999, leaked: 99_999, overflows: 99_999 },
+  // The widest "how it ended" pills and words, at the largest numbers a link may carry.
+  "huge-deprecated": { ending: "deprecated", level: 99, score: 999_999_999_999, combo: 99_999, shipped: 99_999, churned: 99_999, refused: 99_999, hallucinations: 99_999, darts: 99_999, posts: 99_999, caught: 99_999, leaked: 99_999, overflows: 99_999 },
+  "clean-escaped": { ending: "escaped", level: 99, score: 0, combo: 0, shipped: 0, churned: 0, refused: 0, hallucinations: 0, darts: 0, posts: 0, caught: 0, leaked: 0, overflows: 0 }
 }
 
 for (const [name, run] of Object.entries(RUNS)) {
@@ -34,6 +38,9 @@ for (const junk of ["", "hello", "1x-3-1", "1e-3", "2e-3-1-1-1-1-1-1-1-1-1-1-1",
   assert(decodeRun(junk) === null, `junk link turned away: ${JSON.stringify(junk)}`)
 }
 assert(!/[<>"&]/.test(Object.values(RUNS).map((run) => summary(run)).join("")), "nothing in a preview needs escaping")
+assert(HOST.length > 0 && !HOST.includes("/") && SITE.endsWith(HOST), `the card's address is the site without its scheme (${HOST})`)
+assert(Object.values(RUNS).every((run) => cardSvg(run).includes(`>${HOST}</text>`)), "every card says where to play")
+assert(Object.values(RUNS).every((run) => brag(run).includes(rankOf(run.score)[1])), "every brag names the rank, escapes included")
 
 const require = createRequire(import.meta.url)
 await initWasm(readFileSync(require.resolve("@resvg/resvg-wasm/index_bg.wasm")))

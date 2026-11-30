@@ -7,7 +7,7 @@
  * document, an agent's terminal. The key cap in the corner is the key.
  */
 import type { GameState, Session } from "../core/Model.ts"
-import { effort, holdSeconds, spb } from "../core/Model.ts"
+import { effort, holdSeconds, spb, TAP_SECONDS } from "../core/Model.ts"
 import { roundRect, wrap } from "./draw.ts"
 
 export const WINDOW_W = 368
@@ -548,7 +548,7 @@ export const drawWindow = (canvas: HTMLCanvasElement, session: Session | null, l
         : status === "waiting"
         ? session.started
           ? "HOLD"
-          : turn.mode === "agent" || holdSeconds(turn.tokens, s.def?.tps ?? 60, session.turbo) < 0.32
+          : turn.mode === "agent" || holdSeconds(turn.tokens, s.def?.tps ?? 60, session.turbo) < TAP_SECONDS
           ? "TAP"
           : "HOLD"
         : status === "streaming" || status === "running"

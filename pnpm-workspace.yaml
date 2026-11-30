@@ -1,0 +1,4 @@
+# workerd ships its runtime through a postinstall step. Without this, a clean
+# `pnpm install` stops with ERR_PNPM_IGNORED_BUILDS and exits non-zero.
+allowBuilds:
+  workerd: true

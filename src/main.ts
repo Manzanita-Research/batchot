@@ -8,6 +8,7 @@
  *
  * Launching the stack starts the game. Interrupting it tears everything down.
  */
+import * as Telemetry from "./core/Telemetry.ts"
 import { BrowserHost } from "@effect/ui/html"
 import { Effect, Layer } from "effect"
 import { Engine } from "./core/Engine.ts"
@@ -19,6 +20,7 @@ import * as Controls from "./stage/Controls.ts"
 import { Theater } from "./stage/Theater.ts"
 import { App } from "./ui/App.ts"
 import "./ui/styles.css"
+import "./ui/screens.css"
 
 /** Today in the player's own time zone, so drops unlock at their midnight. */
 const today = () => {
@@ -28,7 +30,7 @@ const today = () => {
 }
 
 const Game = Mods.layer(catalog, {
-  today: today(),
+  today,
   peek: false,
   load: () => {
     const saved = Prefs.read<unknown>("labs.off", [])
@@ -51,6 +53,7 @@ const Console = Layer.effectDiscard(Effect.gen(function*() {
 const Main = Layer.suspend(() => BrowserHost.mount(App, {}, document.getElementById("app")!)).pipe(
   Layer.provideMerge(Stage),
   Layer.provideMerge(Console),
+  Layer.provideMerge(Telemetry.layer),
   Layer.provide(Game)
 )
 

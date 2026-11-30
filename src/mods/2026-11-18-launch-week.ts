@@ -45,9 +45,9 @@ export default mod(
       Effect.gen(function*() {
         if (level !== 3) return
         const epoch = lab.state.epoch
-        // Most of the way through Hacker News day, the thread hits #1.
-        yield* Effect.sleep(`${Math.round(def.beats * spb(def) * 0.72 * 1000)} millis`)
-        if (lab.state.phase !== "Playing" || lab.state.epoch !== epoch) return
+        // Most of the way through Hacker News day, the thread hits #1. Level
+        // time, so mashing out of an overflow first does not bring it forward.
+        if (!(yield* lab.untilLevelTime(def.beats * spb(def) * 0.72))) return
         yield* lab.banner("TRAFFIC SPIKE", "you're #1 on Hacker News. the comments are coming.", "red")
         yield* lab.fx({ kind: "stinger", name: "alarm" })
         yield* lab.fx({ kind: "shake", amount: 0.6 })

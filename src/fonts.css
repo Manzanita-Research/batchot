@@ -1,0 +1,29 @@
+/*
+ * The three faces the game is drawn in, Latin only, from the pinned @fontsource
+ * packages (SIL Open Font License 1.1). The build inlines them into
+ * dist/index.html, so the game never asks another server for a font. The share
+ * page and the 404 page load the same files from /fonts/ (see vite.config.ts).
+ */
+@font-face {
+  font-family: "Bowlby One";
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  src: url("@fontsource/bowlby-one/files/bowlby-one-latin-400-normal.woff2") format("woff2");
+}
+
+@font-face {
+  font-family: "Bungee";
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  src: url("@fontsource/bungee/files/bungee-latin-400-normal.woff2") format("woff2");
+}
+
+@font-face {
+  font-family: "Comic Neue";
+  font-style: normal;
+  font-weight: 700;
+  font-display: swap;
+  src: url("@fontsource/comic-neue/files/comic-neue-latin-700-normal.woff2") format("woff2");
+}

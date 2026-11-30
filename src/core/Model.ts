@@ -404,6 +404,9 @@ export const TURBO = 2.5
 /** Seconds of holding a reply takes at a level's speed. */
 export const holdSeconds = (tokens: number, tps: number, turbo: boolean): number => tokens / (tps * (turbo ? TURBO : 1))
 
+/** A reply that holds for less than this is a tap: one press of any length sends all of it. */
+export const TAP_SECONDS = 0.32
+
 /** How big an ask is, 1 (a tap) to 4 (settle in). */
 export const effort = (seconds: number): 1 | 2 | 3 | 4 => seconds < 0.35 ? 1 : seconds < 1.3 ? 2 : seconds < 3.2 ? 3 : 4
 

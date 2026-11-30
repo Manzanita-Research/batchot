@@ -18,21 +18,31 @@ export default mod(
     const lab = yield* Lab
     const saved = Prefs.read<unknown>("best", 0)
     let best = typeof saved === "number" && Number.isFinite(saved) ? saved : 0
+    // The record this run is trying to beat. Overtime can settle more than once.
+    let toBeat = best
+    // Switching the mod off takes both flags with it.
     yield* lab.flag("best", best)
-    yield* Effect.addFinalizer(() => lab.flag("best", 0))
 
-    const settle = Effect.gen(function*() {
+    const settle = () => {
       const score = Math.round(lab.state.score)
       if (score <= best) return
       // A first run has nothing to beat, so it isn't announced as a record.
-      if (best > 0) yield* lab.flag("newBest", 1)
+      if (toBeat > 0) lab.hands.flag("newBest", 1)
       best = score
       Prefs.write("best", best)
-      yield* lab.flag("best", best)
-    })
+      lab.hands.flag("best", best)
+    }
 
-    yield* lab.on("RunStarted", () => lab.flag("newBest", 0))
-    yield* lab.on("Deprecated", () => settle)
-    yield* lab.on("Crowned", () => settle)
+    yield* lab.reduce("RunStarted", () => {
+      toBeat = best
+      lab.hands.flag("newBest", 0)
+    })
+    yield* lab.reduce("Deprecated", settle)
+    yield* lab.reduce("Crowned", settle)
+    yield* lab.reduce("Escaped", settle)
+    // Quitting from overtime keeps what you scored after the crown.
+    yield* lab.reduce("PhaseChanged", ({ to }, state) => {
+      if (to === "Title" && state.won) settle()
+    })
   })
 )

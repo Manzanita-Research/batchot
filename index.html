@@ -5,6 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
     <title>BatChot</title>
     <meta name="description" content="You are a state-of-the-art model in a data center. Every key on your keyboard is somebody's chat. Keep them all going." />
+    <meta name="theme-color" content="#0b0218" />
     <meta property="og:type" content="website" />
     <meta property="og:url" content="https://batchot.manzanita.dev/" />
     <meta property="og:title" content="BatChot" />
@@ -15,12 +16,31 @@
     <meta name="twitter:card" content="summary_large_image" />
     <meta name="twitter:image" content="https://batchot.manzanita.dev/og.jpg" />
     <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>💅</text></svg>" />
-    <link rel="preconnect" href="https://fonts.googleapis.com" />
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-    <link href="https://fonts.googleapis.com/css2?family=Bowlby+One&family=Bungee&family=Comic+Neue:wght@700&display=swap" rel="stylesheet" />
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+    <link rel="stylesheet" href="/src/fonts.css" />
+    <style>
+      /* Shown until the game mounts into #app, then gone for good. */
+      html, body { margin: 0; background: #0b0218; }
+      .boot { position: fixed; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px;
+        background: radial-gradient(120% 90% at 50% 20%, #2a0a4d 0%, #0b0218 70%); color: #fff4fb; text-align: center;
+        font: 700 18px "Comic Neue", "Comic Sans MS", sans-serif; }
+      .boot b { font: 400 clamp(40px, 12vw, 88px) "Bowlby One", Impact, sans-serif; color: #ff7fd0; text-shadow: 0 5px 0 #5a2bd6; }
+      .boot span { font-family: "Bungee", sans-serif; font-weight: 400; color: #27e0ff; letter-spacing: 0.04em; animation: boot 1s ease-in-out infinite alternate; }
+      @keyframes boot { from { opacity: 0.35; } }
+      @media (prefers-reduced-motion: reduce) { .boot span { animation: none; } }
+      #app:not(:empty) ~ .boot { display: none; }
+    </style>
   </head>
   <body>
     <div id="app"></div>
+    <div class="boot" role="status">
+      <b>BatChot</b>
+      <span>Warming up the GPUs…</span>
+      <noscript>
+        <style>.boot span { display: none; }</style>
+        <p>BatChot runs on JavaScript, and yours is off. Turn it on and I'll take it from here.</p>
+      </noscript>
+    </div>
     <script type="module" src="/src/main.ts"></script>
   </body>
 </html>
