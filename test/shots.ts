@@ -4,16 +4,13 @@
  *   node --experimental-strip-types test/shots.ts --out shots/after
  *   node --experimental-strip-types test/shots.ts --out shots/after --only title,labs --phone
  *
- * It serves this checkout with Vite on a spare local port, drives the installed
- * stable Chrome through `playwright-core` (which never downloads a browser),
- * and shuts both down when it is finished. Chrome's own sandbox stays on; the
- * script stops if it ever finds a Chrome started without it.
+ * The browser comes from `test/browser.ts`: the installed stable Chrome with its
+ * sandbox on, one run at a time.
  */
-import { execFileSync } from "node:child_process"
 import { mkdirSync } from "node:fs"
 import { resolve } from "node:path"
-import { chromium, type Page } from "playwright-core"
-import { createServer } from "vite"
+import type { Page } from "playwright-core"
+import { open } from "./browser.ts"
 
 const arg = (name: string): string | undefined => {
   const at = process.argv.indexOf(`--${name}`)
@@ -24,27 +21,7 @@ const only = arg("only")?.split(",")
 const phone = process.argv.includes("--phone")
 mkdirSync(out, { recursive: true })
 
-const server = await createServer({ root: resolve(import.meta.dirname, ".."), logLevel: "error", server: { host: "127.0.0.1", port: 5300 + Math.floor(Math.random() * 400) } })
-await server.listen()
-const url = server.resolvedUrls!.local[0]!
-
-const browser = await chromium.launch({ channel: "chrome", chromiumSandbox: true, headless: true })
-const flags = execFileSync("ps", ["-axo", "args"]).toString().split("\n").filter((line) => line.includes("Google Chrome"))
-if (flags.some((line) => /--no-sandbox|--disable-setuid-sandbox/.test(line))) {
-  await browser.close()
-  await server.close()
-  throw new Error("Chrome was started without its sandbox. Stopping.")
-}
-console.log(`chrome ${browser.version()}, sandbox on, ${flags.length} processes checked`)
-
-const context = await browser.newContext(
-  phone
-    ? { viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, hasTouch: true, isMobile: true }
-    : { viewport: { width: 1440, height: 900 }, deviceScaleFactor: 1 }
-)
-const page = await context.newPage()
-page.on("pageerror", (error) => console.error("page error:", error.message))
-page.on("console", (message) => { if (message.type() === "error") console.error("console error:", message.text()) })
+const { page, close } = await open({ phone })
 
 const wait = (ms: number) => page.waitForTimeout(ms)
 const send = (event: string) => page.evaluate((e) => (globalThis as any).batchot.phase.sendUnsafe(e), event)
@@ -82,9 +59,6 @@ const begin = async () => {
   await wait(700)
 }
 
-await page.goto(url)
-await page.waitForFunction(() => (globalThis as any).batchot !== undefined)
-await page.evaluate(() => document.fonts.ready)
 await wait(1500)
 await shot("title")
 
@@ -156,6 +130,5 @@ await send("Escape")
 await wait(1500)
 await shot("escaped")
 
-await browser.close()
-await server.close()
+await close()
 console.log("done:", out)
