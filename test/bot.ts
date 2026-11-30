@@ -44,24 +44,53 @@ const gauss = () => {
 
 export interface Result {
   readonly state: GameState
+  /** `state.fx` as the run ended, before the mods were switched off. */
+  readonly fx: Record<string, number>
   readonly counts: Record<string, number>
   readonly phases: ReadonlyArray<string>
   readonly seconds: number
   readonly maxHeld: number
 }
 
-export const play = async (
-  player: Player,
-  options: { today?: string | (() => string); stop?: (s: GameState) => boolean; maxMinutes?: number } = {}
-): Promise<Result> => {
+/** The game with every mod that has dropped by `today`, and no screen. */
+export const boot = async (options: { today?: string | (() => string) } = {}) => {
   const core = Layer.provideMerge(Lab.layer, Layer.provideMerge(Engine.layer, GameClock.layer))
   const when = options.today ?? "2026-11-29"
   const today = typeof when === "string" ? () => when : when
   const mods = Mods.layer(catalog, { today, peek: false, load: () => [], save: () => {} })
   const runtime = ManagedRuntime.make(Layer.provideMerge(mods, core))
-  const engine = await runtime.runPromise(Effect.gen(function*() {
-    return yield* Engine
+  const services = await runtime.runPromise(Effect.gen(function*() {
+    return { engine: yield* Engine, mods: yield* Mods }
   }))
+  return { runtime, ...services }
+}
+export type Booted = Awaited<ReturnType<typeof boot>>
+
+/** Play `seconds` of frames at 120 a second, letting fibers run now and then the way a browser would. */
+export const advance = async (engine: Engine["Service"], seconds: number, each?: () => boolean | void) => {
+  const frames = Math.round(seconds * 120)
+  for (let i = 1; i <= frames; i++) {
+    engine.frame(1 / 120)
+    if (i % 8 === 0) await new Promise<void>((resolve) => setImmediate(resolve))
+    if (each?.()) break
+  }
+  await new Promise<void>((resolve) => setImmediate(resolve))
+}
+
+export const play = async (
+  player: Player,
+  options: {
+    today?: string | (() => string)
+    stop?: (s: GameState) => boolean
+    maxMinutes?: number
+    /** Keep going past the crown into overtime, until `stop` says when. */
+    overtime?: boolean
+    /** Called every few frames, to reach in mid-run. */
+    poke?: (booted: Booted) => Promise<void> | void
+  } = {}
+): Promise<Result> => {
+  const booted = await boot(options)
+  const { runtime, engine } = booted
   const s = engine.state
   const counts: Record<string, number> = {}
   const phases: Array<string> = []
@@ -89,8 +118,16 @@ export const play = async (
   while (frames < limit) {
     frames++
     engine.frame(dt)
-    if (frames % 8 === 0) await new Promise<void>((resolve) => setImmediate(resolve))
-    if (s.phase === "Deprecated" || s.phase === "Crowned" || s.phase === "Escaped" || options.stop?.(s)) break
+    if (frames % 8 === 0) {
+      await new Promise<void>((resolve) => setImmediate(resolve))
+      await options.poke?.(booted)
+    }
+    if (options.stop?.(s)) break
+    if (s.phase === "Crowned" && options.overtime) {
+      engine.phase.sendUnsafe("Next")
+      continue
+    }
+    if (s.phase === "Deprecated" || s.phase === "Crowned" || s.phase === "Escaped") break
     if (s.phase === "Overflow") {
       holding.clear()
       mashDebt += player.mashPerSecond * dt
@@ -158,7 +195,7 @@ export const play = async (
     }
   }
   await new Promise<void>((resolve) => setImmediate(resolve))
-  const result = { state: s, counts, phases, seconds: frames / 120, maxHeld }
+  const result = { state: s, fx: { ...s.fx }, counts, phases, seconds: frames / 120, maxHeld }
   await runtime.dispose()
   return result
 }
