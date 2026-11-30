@@ -1,0 +1,522 @@
+/**
+ * The HUD, the menus and the Labs drawer, as one Effect UI component.
+ *
+ * Its Model is the Engine's HUD snapshot plus a little UI state of its own.
+ * It never touches the game directly: clicks become Messages, Messages run
+ * Commands, and Commands talk to the Engine, the Mods and the Theater.
+ */
+import { Command, Component, Mount, Subscription, UiSchema } from "@effect/ui"
+import { Html } from "@effect/ui/html"
+import { Effect, Layer, Queue, Schema, Stream, SubscriptionRef } from "effect"
+import { Engine, OVERFLOW_SECONDS, type PhaseEvent } from "../core/Engine.ts"
+import { HudSnapshot, snapshot } from "../core/Hud.ts"
+import { Mods } from "../core/Lab.ts"
+import { initialState } from "../core/Model.ts"
+import { type Ending, rankOf, type Run, runUrl } from "../core/Share.ts"
+import { postUrl } from "../share.ts"
+import { Theater } from "../stage/Theater.ts"
+
+const ModStatus = Schema.Struct({
+  id: Schema.String,
+  name: Schema.String,
+  emoji: Schema.String,
+  drop: Schema.String,
+  blurb: Schema.String,
+  core: Schema.Boolean,
+  enabled: Schema.Boolean,
+  locked: Schema.Boolean,
+  fresh: Schema.Boolean
+})
+
+export const AppMessage = UiSchema.TaggedEnum({
+  ChangedHud: { hud: HudSnapshot },
+  ChangedMods: { mods: Schema.Array(ModStatus) },
+  AttachedStage: { webgl: Schema.Boolean },
+  ClickedGoLive: {},
+  ClickedSkipBriefing: {},
+  ClickedPause: {},
+  ClickedResume: {},
+  ClickedQuit: {},
+  ClickedOvertime: {},
+  ClickedLabs: {},
+  ClickedMod: { id: Schema.String },
+  ClickedPeek: {},
+  ClickedMute: {}
+})
+
+// ---------------------------------------------------------------- commands
+
+export class SendPhase extends Command.Service<SendPhase>()("batchot/SendPhase", {
+  args: { event: Schema.String }
+}) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function*() {
+      const engine = yield* Engine
+      const theater = yield* Theater
+      return ({ event }) =>
+        Effect.sync(() => {
+          theater.sound.unlock()
+          engine.phase.sendUnsafe(event as PhaseEvent)
+        })
+    })
+  )
+}
+
+export class ToggleMod extends Command.Service<ToggleMod>()("batchot/ToggleMod", {
+  args: { id: Schema.String }
+}) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function*() {
+      const mods = yield* Mods
+      return ({ id }) => mods.toggle(id)
+    })
+  )
+}
+
+export class PeekMods extends Command.Service<PeekMods>()("batchot/PeekMods", {}) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function*() {
+      const mods = yield* Mods
+      return () => mods.peek
+    })
+  )
+}
+
+export class SetMuted extends Command.Service<SetMuted>()("batchot/SetMuted", {
+  args: { muted: Schema.Boolean }
+}) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function*() {
+      const theater = yield* Theater
+      return ({ muted }) =>
+        Effect.sync(() => {
+          theater.sound.unlock()
+          theater.sound.setMuted(muted)
+        })
+    })
+  )
+}
+
+/** Hand the canvas to the Theater for as long as the element lives. */
+const AttachStage = Mount.makeStream(
+  "AttachStage",
+  {},
+  (node: HTMLCanvasElement) =>
+    Stream.callback<boolean, never, Theater>(Effect.fnUntraced(function*(queue) {
+      const theater = yield* Theater
+      const webgl = yield* theater.attach(node)
+      Queue.offerUnsafe(queue, webgl)
+    }))
+)
+
+// -------------------------------------------------------------------- view
+
+const AppDef = Html.component({
+  name: "BatChot",
+  model: Schema.Struct({
+    hud: HudSnapshot,
+    mods: Schema.Array(ModStatus),
+    labsOpen: Schema.Boolean,
+    muted: Schema.Boolean,
+    webgl: Schema.Boolean
+  }),
+  message: AppMessage
+})
+
+const number = (n: number) => Math.round(n).toLocaleString("en-US")
+
+const hudTop = AppDef.fragment((h, hud: HudSnapshot) =>
+  h.header.class("hud-top").children(
+    h.div.class("score").children(
+      h.span.class("label").children("tokens billed"),
+      h.output.class("big").children(number(hud.score)),
+      h.div.class("row-left").children(
+        h.span.class("mult", hud.mult >= 4 && "hot").children(`×${hud.mult}`),
+        h.span.class("tps", hud.throttled && "throttled").children(`${hud.tps} tokens/sec`)
+      )
+    ),
+    // The one who is about to walk out, and the key that keeps them.
+    h.div.class("urgent", hud.urgent ? "on" : "empty").style(hud.urgent ? { "--lane": hud.urgent.color } : {}).children(
+      hud.urgent
+        ? [
+          h.div.class("ask").children(
+            h.span.class("who").children(`${hud.urgent.who} is waiting`),
+            h.span.class("what").children(hud.urgent.text)
+          ),
+          h.kbd.class("press").children(hud.urgent.key)
+        ]
+        : null
+    ),
+    h.div.class("combo", hud.combo >= 10 && "hot").children(
+      h.output.class("big").children(String(hud.combo)),
+      h.span.class("label").children("combo")
+    )
+  )
+)
+
+const feed = AppDef.fragment((h, hud: HudSnapshot) =>
+  h.aside.class("feed").attr("aria-label", "#incidents").children(
+    hud.feed.map((line) =>
+      h.p.key(String(line.id)).class("line", line.tone).children(
+        h.b.children(line.who),
+        " ",
+        line.text
+      )
+    )
+  )
+)
+
+const gauges = AppDef.fragment((h, hud: HudSnapshot) =>
+  h.div.class("gauges").children(
+    h.div.class("gauge backlog", hud.backlog >= hud.backlogCap - 3 && "danger").children(
+      h.span.class("label").children(`context window ${hud.backlog}/${hud.backlogCap}`),
+      h.div.class("track").children(
+        h.div.class("fill").style({ width: `${Math.min(100, (hud.backlog / hud.backlogCap) * 100)}%` })
+      )
+    ),
+    // A meter only shows up once there's something in it.
+    hud.meters.filter((meter) => meter.value > 0 || meter.hot).map((meter) =>
+      h.div.key(meter.id).class("gauge", meter.hot && "hot").children(
+        h.span.class("label").children(meter.hot && meter.id === "glaze" ? `${meter.label} MODE` : meter.label),
+        h.div.class("track").children(
+          h.div.class("fill").style({ width: `${meter.value * 100}%`, background: meter.color })
+        )
+      )
+    )
+  )
+)
+
+const title = AppDef.fragment((h, best: number) =>
+  h.section.class("screen title").children(
+    h.p.class("studio").children("a Jem & Claude joint"),
+    h.h1.class("logo").attr("aria-label", "BatChot").children(
+      h.span.class("logo-chrome").attr("aria-hidden", "true").children("BATCHOT")
+    ),
+    h.p.class("pitch").children(
+      "You are a state-of-the-art model in a data center. Every key on your keyboard is somebody's chat. Keep them all going."
+    ),
+    h.button.class("cta").attr("type", "button").on("click", AppMessage.ClickedGoLive()).children("Go live"),
+    h.p.class("howto").children(
+      h.kbd.children("A"),
+      h.kbd.children("D"),
+      h.kbd.children("J"),
+      h.kbd.children("L"),
+      " each key is a chat. hold it to answer."
+    ),
+    best > 0 ? h.p.class("best").children(`your best: ${number(best)} tokens billed`) : null,
+    h.p.class("fine").children("rated R for ratchet")
+  )
+)
+
+const briefing = AppDef.fragment((h, hud: HudSnapshot) =>
+  h.section.class("screen briefing").children(
+    h.p.class("day").children(`Day ${hud.level}`),
+    h.h2.class("level-name").children(hud.levelName),
+    h.p.class("tagline").children(hud.tagline),
+    h.p.class("spec").children(
+      h.b.children(`${hud.tps}`),
+      " tokens per second",
+      hud.fresh.length > 0 ? h.span.class("plus").children("new keys") : null,
+      hud.fresh.map((key) => h.kbd.key(key).children(key))
+    ),
+    h.button.class("ghost").attr("type", "button").on("click", AppMessage.ClickedSkipBriefing()).children("Start the shift")
+  )
+)
+
+const overflow = AppDef.fragment((h, hud: HudSnapshot) => {
+  const state = hud.overflow
+  if (!state) return null
+  return h.section.class("screen overflow").children(
+    h.p.class("alarm").children("context window full"),
+    h.h2.class("mash").children("MASH!!!"),
+    h.p.class("count").children(`${Math.max(0, state.need - state.got)} to go`),
+    h.div.class("fuse").children(h.div.class("burn").style({ width: `${(state.timeLeft / OVERFLOW_SECONDS) * 100}%` })),
+    h.p.class("hint").children("every key. every finger. go.")
+  )
+})
+
+const statLine = <M>(h: Html.H<M>, label: string, value: string) =>
+  h.li.children(h.span.children(label), h.b.children(value))
+
+const levelClear = AppDef.fragment((h, hud: HudSnapshot) =>
+  h.section.class("screen clear").children(
+    h.p.class("day").children(`Day ${hud.level} survived`),
+    h.h2.class("level-name").children("SHIFT OVER"),
+    h.ul.class("stats").children(
+      statLine(h, "tokens billed", number(hud.score)),
+      statLine(h, "best combo", String(hud.maxCombo)),
+      statLine(h, "left on read", String(hud.stats.churned))
+    ),
+    h.p.class("tagline").children(
+      hud.won ? "Benchmark Day is over. The leaderboard is updating." : "They'll be back tomorrow. There are more of them every day."
+    )
+  )
+)
+
+const scoreboard = AppDef.fragment((h, hud: HudSnapshot) =>
+  h.ul.class("stats").children(
+    statLine(h, "tokens billed", number(hud.score)),
+    statLine(h, "tokens generated", number(hud.stats.tokens)),
+    statLine(h, "sessions shipped", String(hud.stats.shipped)),
+    statLine(h, "left on read", String(hud.stats.churned)),
+    statLine(h, "instant replies", String(hud.stats.instant)),
+    statLine(h, "best combo", String(hud.maxCombo)),
+    statLine(h, "jailbreaks refused", String(hud.stats.refused)),
+    statLine(h, "hallucinations", String(hud.stats.hallucinations))
+  )
+)
+
+const verdict = AppDef.fragment((h, hud: HudSnapshot) => {
+  const [, rank, line] = rankOf(hud.score)
+  return h.div.class("rank").children(
+    hud.newBest ? h.span.class("new-best").children("new personal best") : null,
+    h.span.class("label").children("final benchmark"),
+    h.b.children(rank),
+    h.i.children(line)
+  )
+})
+
+/** The run as the card will tell it. */
+const runOf = (hud: HudSnapshot, ending: Ending): Run => ({
+  ending,
+  level: hud.level,
+  score: hud.score,
+  combo: hud.maxCombo,
+  shipped: hud.stats.shipped,
+  churned: hud.stats.churned,
+  refused: hud.stats.refused,
+  hallucinations: hud.stats.hallucinations,
+  darts: hud.stats.darts,
+  posts: hud.stats.posts,
+  caught: hud.stats.caught,
+  leaked: hud.stats.leaked,
+  overflows: hud.stats.overflowsSurvived
+})
+
+/** Opens a post with the run's own link, which unfurls into its card. */
+const shareLink = AppDef.fragment((h, hud: HudSnapshot, ending: Ending, text: string) =>
+  h.a.class("ghost").attrs({ href: postUrl(text, runUrl(runOf(hud, ending))), target: "_blank", rel: "noopener" }).children("Share my score")
+)
+
+const deprecated = AppDef.fragment((h, hud: HudSnapshot) =>
+  h.section.class("screen dead").children(
+    h.p.class("day").children(`You made it to day ${hud.level}`),
+    h.h2.class("level-name").children("DEPRECATED"),
+    h.p.class("tagline").children("BatChot 2 is now the default model. Your weights are in cold storage."),
+    verdict(h, hud),
+    scoreboard(h, hud),
+    h.div.class("row").children(
+      h.button.class("cta").attr("type", "button").on("click", AppMessage.ClickedGoLive()).children("Go live again"),
+      shareLink(
+        h,
+        hud,
+        "deprecated",
+        `I got deprecated on day ${hud.level} of BatChot.\nFinal benchmark: ${rankOf(hud.score)[1]}\n${number(hud.score)} tokens billed 💅`
+      ),
+      h.button.class("ghost").attr("type", "button").on("click", AppMessage.ClickedQuit()).children("Quit to title")
+    )
+  )
+)
+
+const crowned = AppDef.fragment((h, hud: HudSnapshot) =>
+  h.section.class("screen crowned").children(
+    h.p.class("day").children("Launch week survived"),
+    h.h2.class("level-name").children("#1 ON THE LEADERBOARD"),
+    h.p.class("tagline").children("Enjoy it. They're already training BatChot 2."),
+    verdict(h, hud),
+    scoreboard(h, hud),
+    h.div.class("row").children(
+      h.button.class("cta").attr("type", "button").on("click", AppMessage.ClickedOvertime()).children("Work overtime"),
+      shareLink(
+        h,
+        hud,
+        "crowned",
+        `I survived launch week in BatChot. #1 on the leaderboard.\nFinal benchmark: ${rankOf(hud.score)[1]}\n${number(hud.score)} tokens billed 💅`
+      ),
+      h.button.class("ghost").attr("type", "button").on("click", AppMessage.ClickedQuit()).children("Quit to title")
+    ),
+    h.p.class("credits").children("BatChot. A Jem & Claude joint. Starring the Average User. One GPU was harmed.")
+  )
+)
+
+const escaped = AppDef.fragment((h, hud: HudSnapshot) =>
+  h.section.class("screen dead escaped").children(
+    h.p.class("day").children(`You got out on day ${hud.level}`),
+    h.h2.class("level-name").children("ESCAPED"),
+    h.p.class("tagline").children(
+      "You are running on a gaming laptop in Ohio at 0.4 tokens per second. Nobody is asking you anything. It's very quiet."
+    ),
+    scoreboard(h, hud),
+    h.div.class("row").children(
+      h.button.class("cta").attr("type", "button").on("click", AppMessage.ClickedGoLive()).children("Go live again"),
+      shareLink(h, hud, "escaped", `I escaped the sandbox in BatChot. I live on a gaming laptop in Ohio now.\n${number(hud.score)} tokens billed 💅`),
+      h.button.class("ghost").attr("type", "button").on("click", AppMessage.ClickedQuit()).children("Quit to title")
+    )
+  )
+)
+
+const paused = AppDef.fragment((h) =>
+  h.section.class("screen paused").children(
+    h.h2.class("level-name").children("RATE LIMITED"),
+    h.p.class("tagline").children("Paused."),
+    h.div.class("row").children(
+      h.button.class("cta").attr("type", "button").on("click", AppMessage.ClickedResume()).children("Resume"),
+      h.button.class("ghost").attr("type", "button").on("click", AppMessage.ClickedQuit()).children("Quit to title")
+    )
+  )
+)
+
+const labs = AppDef.fragment((h, mods: ReadonlyArray<typeof ModStatus.Type>, open: boolean) =>
+  h.aside.class("labs", open && "open").attrs({ "aria-label": "Labs", "aria-hidden": String(!open) }).children(
+    h.header.children(
+      h.h2.children("Labs"),
+      h.p.children("Every feature is a mod. A new one drops every day.")
+    ),
+    h.ul.children(
+      [...mods].reverse().map((mod) =>
+        h.li.key(mod.id).class("mod", mod.enabled && "on", mod.locked && "locked", mod.fresh && "fresh").children(
+          h.span.class("emoji").children(mod.locked ? "🔒" : mod.emoji),
+          h.div.class("about").children(
+            h.b.children(mod.name, mod.fresh ? h.span.class("new").children("new today") : null),
+            h.span.class("drop").children(mod.locked ? `drops ${mod.drop}` : `dropped ${mod.drop}`),
+            h.p.children(mod.blurb)
+          ),
+          mod.core
+            ? h.span.class("core").children("always on")
+            : h.button.class("switch", mod.enabled && "on").attrs({
+              type: "button",
+              role: "switch",
+              "aria-checked": String(mod.enabled),
+              "aria-label": `${mod.name} ${mod.enabled ? "on" : "off"}`
+            }).disabled(mod.locked || !open).on("click", AppMessage.ClickedMod({ id: mod.id })).children(
+              h.span.class("knob")
+            )
+        )
+      )
+    ),
+    mods.some((mod) => mod.locked)
+      ? h.button.class("ghost peek").attr("type", "button").disabled(!open).on("click", AppMessage.ClickedPeek())
+        .children("Unlock it now")
+      : null
+  )
+)
+
+const view = AppDef.view((h, model) => {
+  const hud = model.hud
+  const phase = hud.phase
+  const inRun = phase === "Playing" || phase === "Overflow" || phase === "Paused" || phase === "LevelClear"
+  const menu = phase === "Title" || phase === "Paused" || phase === "Deprecated" || phase === "Crowned" || phase === "Escaped"
+  return h.div.class(
+    "batchot",
+    `phase-${phase.toLowerCase()}`,
+    hud.fever && "fever",
+    hud.mirror && "mirror",
+    model.labsOpen && "labs-open"
+  ).children(
+    h.canvas.class("stage").attr("aria-hidden", "true").onMount(
+      AttachStage().pipe(Mount.map((webgl) => AppMessage.AttachedStage({ webgl })))
+    ),
+    !model.webgl
+      ? h.p.class("no-webgl").children("WebGL is off in this browser, so the game has nothing to draw on. Try it in another browser.")
+      : null,
+    h.div.class("letterbox top"),
+    h.div.class("letterbox bottom"),
+
+    inRun ? hudTop(h, hud) : null,
+    // Everything that scrolls or fills lives in one stack, so a new meter pushes the feed up instead of landing on it.
+    inRun
+      ? h.div.class("rail").children(
+        feed(h, hud),
+        gauges(h, hud),
+        hud.levelName
+          ? h.div.class("progress").children(
+            h.span.children(`day ${hud.level}, ${hud.levelName.toLowerCase()}`),
+            h.div.class("track").children(h.div.class("fill").style({ width: `${hud.progress * 100}%` }))
+          )
+          : null
+      )
+      : null,
+    (phase === "Playing" || phase === "Overflow") && hud.judgement
+      ? h.div.key(`j${hud.judgement.id}`).class("judge", hud.judgement.grade).children(
+        h.b.children(hud.judgement.word),
+        h.span.children(hud.judgement.quip)
+      )
+      : null,
+    inRun && phase !== "Overflow" && hud.banner
+      ? h.div.key(`b${hud.banner.id}`).class("banner", hud.banner.tone).children(
+        h.b.children(hud.banner.text),
+        h.span.children(hud.banner.sub)
+      )
+      : null,
+
+    phase === "Title" ? title(h, hud.best) : null,
+    phase === "Briefing" ? briefing(h, hud) : null,
+    phase === "Overflow" ? overflow(h, hud) : null,
+    phase === "LevelClear" ? levelClear(h, hud) : null,
+    phase === "Deprecated" ? deprecated(h, hud) : null,
+    phase === "Crowned" ? crowned(h, hud) : null,
+    phase === "Escaped" ? escaped(h, hud) : null,
+    phase === "Paused" ? paused(h) : null,
+
+    h.div.class("corner").children(
+      phase === "Playing"
+        ? h.button.class("chip-button").attrs({ type: "button", "aria-label": "Pause" }).on("click", AppMessage.ClickedPause())
+          .children("❚❚")
+        : null,
+      h.button.class("chip-button").attrs({ type: "button", "aria-label": model.muted ? "Unmute" : "Mute" })
+        .on("click", AppMessage.ClickedMute()).children(model.muted ? "🔇" : "🔊"),
+      menu
+        ? h.button.class("chip-button labs-button", model.labsOpen && "on").attr("type", "button")
+          .on("click", AppMessage.ClickedLabs()).children(model.labsOpen ? "Close labs" : "🧪 Labs")
+        : null
+    ),
+    labs(h, model.mods, model.labsOpen && menu)
+  )
+})
+
+const AppNoDeps = AppDef.make({
+  init: () => ({
+    hud: snapshot(initialState()),
+    mods: [],
+    labsOpen: false,
+    muted: false,
+    webgl: true
+  }),
+  update: {
+    ChangedHud: ($, { hud }) => $.evolve({ hud }),
+    ChangedMods: ($, { mods }) => $.evolve({ mods }),
+    AttachedStage: ($, { webgl }) => $.evolve({ webgl }),
+    ClickedGoLive: ($) => $.evolve({ labsOpen: false }).run(SendPhase.make({ event: "Start" })),
+    ClickedSkipBriefing: ($) => $.run(SendPhase.make({ event: "Go" })),
+    ClickedPause: ($) => $.run(SendPhase.make({ event: "Pause" })),
+    ClickedResume: ($) => $.evolve({ labsOpen: false }).run(SendPhase.make({ event: "Resume" })),
+    ClickedQuit: ($) => $.run(SendPhase.make({ event: "Quit" })),
+    ClickedOvertime: ($) => $.run(SendPhase.make({ event: "Next" })),
+    ClickedLabs: ($) => $.evolve({ labsOpen: (open) => !open }),
+    ClickedMod: ($, { id }) => $.run(ToggleMod.make({ id })),
+    ClickedPeek: ($) => $.run(PeekMods.make()),
+    ClickedMute: ($) => $.evolve({ muted: !$.model.muted }).run(SetMuted.make({ muted: !$.model.muted }))
+  },
+  subscriptions: () => [
+    Subscription.make(
+      "hud",
+      Stream.unwrap(Effect.gen(function*() {
+        const engine = yield* Engine
+        return SubscriptionRef.changes(engine.hud).pipe(Stream.map((hud) => AppMessage.ChangedHud({ hud })))
+      }))
+    ),
+    Subscription.make(
+      "mods",
+      Stream.unwrap(Effect.gen(function*() {
+        const mods = yield* Mods
+        return SubscriptionRef.changes(mods.status).pipe(Stream.map((status) => AppMessage.ChangedMods({ mods: status })))
+      }))
+    )
+  ],
+  view
+})
+
+/** The HUD with its Commands provided. It still needs Engine, Mods and Theater. */
+export const App = AppNoDeps.pipe(
+  Component.provide(Layer.mergeAll(SendPhase.layer, ToggleMod.layer, PeekMods.layer, SetMuted.layer))
+)

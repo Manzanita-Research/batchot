@@ -1,0 +1,17 @@
+{
+ "start": true,
+ "prep": [
+  "window.ff(0.05, (s) => s.phase === 'Playing' && s.level === 1 && s.t > 3.5)"
+ ],
+ "settle": 45,
+ "bot": {
+  "maxHolds": 3,
+  "react": [
+   0.25,
+   0.55
+  ],
+  "seed": 4,
+  "skip": 0
+ },
+ "frames": 150
+}

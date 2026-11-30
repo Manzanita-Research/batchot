@@ -1,0 +1,16 @@
+{
+ "start": true,
+ "prep": [
+  "window.ff(0.05, (s) => s.phase === 'Playing' && s.level === 7 && s.t > 11.5 && !s.sessions.some((x) => x.kind === 'swarm' && x.status !== 'shipped' && x.status !== 'churned'))"
+ ],
+ "settle": 45,
+ "bot": {
+  "maxHolds": 7,
+  "react": [
+   0.08,
+   0.25
+  ],
+  "seed": 13
+ },
+ "frames": 210
+}

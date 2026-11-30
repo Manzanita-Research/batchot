@@ -1,0 +1,23 @@
+{
+ "start": true,
+ "prep": [
+  "window.ff(0.05, (s) => s.phase === 'Playing' && s.level === 3 && s.t > 0.3)"
+ ],
+ "settle": 22,
+ "after_prep": [
+  "(() => { const d = batchot.state.sessions.find((x) => x.kind === 'door'); if (!d) return 'no door'; d.progress = d.turns[0].tokens * 0.82; d.started = true; d.rev++; return d.status + ' ' + Math.round(d.progress) + '/' + d.turns[0].tokens })()"
+ ],
+ "bot": {
+  "maxHolds": 3,
+  "react": [
+   0.2,
+   0.5
+  ],
+  "door": true,
+  "doorLow": 2,
+  "doorHigh": 2,
+  "doorDelay": 2.0,
+  "seed": 17
+ },
+ "frames": 300
+}

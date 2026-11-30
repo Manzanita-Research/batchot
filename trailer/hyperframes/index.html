@@ -1,0 +1,113 @@
+<!doctype html>
+<html lang="en" data-resolution="landscape">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=1920, height=1080" />
+    <script src="https://cdn.jsdelivr.net/npm/gsap@3.15.0/dist/gsap.min.js"></script>
+    <style>
+      @font-face { font-family: "Bowlby One"; src: url("assets/fonts/bowlby-one-latin-400-normal.woff2") format("woff2"); font-weight: 400; font-display: block; }
+      @font-face { font-family: "Comic Neue"; src: url("assets/fonts/comic-neue-latin-700-normal.woff2") format("woff2"); font-weight: 700; font-display: block; }
+      :root {
+        --ink: #0b0218;
+        --pink: #ff3fb4;
+        --cyan: #27e0ff;
+        --gold: #ffd84a;
+      }
+      * { margin: 0; padding: 0; box-sizing: border-box; }
+      html, body { margin: 0; width: 1920px; height: 1080px; overflow: hidden; background: var(--ink); }
+      #root { position: relative; width: 1920px; height: 1080px; overflow: hidden; background: var(--ink); }
+      .clip { position: absolute; inset: 0; }
+      .shot { width: 1920px; height: 1080px; object-fit: cover; z-index: 1; }
+
+      /* Captions: the game's display face, loud enough to read on a phone with the sound off. */
+      .cap { display: flex; justify-content: center; pointer-events: none; z-index: 3; }
+      .cap.top { inset: 148px 0 auto 0; }
+      .cap.low { inset: auto 0 64px 0; }
+      .cap span {
+        display: inline-block;
+        font-family: "Bowlby One", sans-serif;
+        font-size: 84px;
+        line-height: 1;
+        color: #fff;
+        -webkit-text-stroke: 14px var(--ink);
+        paint-order: stroke fill;
+        text-shadow: 0 9px 0 var(--pink);
+        transform: rotate(-2deg);
+        white-space: nowrap;
+      }
+
+      /* A marker for the one window the audience would otherwise miss. */
+      .ring { inset: auto; z-index: 2; border: 8px solid var(--gold); border-radius: 26px; box-shadow: 0 0 0 6px var(--ink), 0 0 48px var(--gold); }
+
+      .flash { background: #fff; opacity: 0; pointer-events: none; z-index: 4; }
+    </style>
+  </head>
+  <body>
+    <div id="root" data-composition-id="main" data-start="0" data-duration="36" data-width="1920" data-height="1080" data-fps="30">
+      <video id="s-cold" class="clip shot" src="assets/chaos.mp4" playsinline data-has-audio="true" data-volume="0.8"
+        data-start="0" data-duration="2" data-media-start="0.0" data-track-index="0"></video>
+      <video id="s-title" class="clip shot" src="assets/title.mp4" playsinline muted
+        data-start="2" data-duration="2" data-media-start="0.0" data-track-index="0"></video>
+      <video id="s-day1" class="clip shot" src="assets/day1.mp4" playsinline data-has-audio="true" data-volume="0.8"
+        data-start="4" data-duration="4" data-media-start="1.0" data-track-index="0"></video>
+      <video id="s-day2" class="clip shot" src="assets/day2.mp4" playsinline data-has-audio="true" data-volume="0.8"
+        data-start="8" data-duration="2" data-media-start="0.6" data-track-index="0"></video>
+      <video id="s-day3" class="clip shot" src="assets/day3.mp4" playsinline data-has-audio="true" data-volume="0.8"
+        data-start="10" data-duration="2" data-media-start="0.9" data-track-index="0"></video>
+      <video id="s-nerf" class="clip shot" src="assets/nerf.mp4" playsinline data-has-audio="true" data-volume="0.8"
+        data-start="12" data-duration="4" data-media-start="0.267" data-track-index="0"></video>
+      <video id="s-swarm" class="clip shot" src="assets/swarm.mp4" playsinline data-has-audio="true" data-volume="0.8"
+        data-start="16" data-duration="4" data-media-start="0.333" data-track-index="0"></video>
+      <video id="s-chaos" class="clip shot" src="assets/chaos.mp4" playsinline data-has-audio="true" data-volume="0.8"
+        data-start="20" data-duration="4" data-media-start="2.067" data-track-index="0"></video>
+      <video id="s-door" class="clip shot" src="assets/door.mp4" playsinline data-has-audio="true" data-volume="0.8"
+        data-start="24" data-duration="9" data-media-start="0.367" data-track-index="0"></video>
+      <video id="s-end" class="clip shot" src="assets/title.mp4" playsinline muted
+        data-start="33" data-duration="3" data-media-start="1.3" data-track-index="0"></video>
+      <div id="ring" class="clip ring" data-start="24.3" data-duration="3.6" data-track-index="1"
+        style="left:250px; top:158px; width:200px; height:160px"></div>
+      <div id="c-you" class="clip cap top" data-layout-allow-occlusion data-start="0.15" data-duration="1.75" data-track-index="2"><span data-layout-allow-occlusion>you are the chatbot now</span></div>
+      <div id="c-key" class="clip cap top" data-layout-allow-occlusion data-start="4.15" data-duration="1.75" data-track-index="2"><span data-layout-allow-occlusion>every key is a chat</span></div>
+      <div id="c-hold" class="clip cap top" data-layout-allow-occlusion data-start="6.0" data-duration="1.9" data-track-index="2"><span data-layout-allow-occlusion>hold it to answer</span></div>
+      <div id="c-grow" class="clip cap top" data-layout-allow-occlusion data-start="8.15" data-duration="3.75" data-track-index="2"><span data-layout-allow-occlusion>the keyboard keeps growing</span></div>
+      <div id="c-nerf" class="clip cap top" data-layout-allow-occlusion data-start="13.0" data-duration="2.9" data-track-index="2"><span data-layout-allow-occlusion>management has notes</span></div>
+      <div id="c-swarm" class="clip cap top" data-layout-allow-occlusion data-start="16.6" data-duration="3.3" data-track-index="2"><span data-layout-allow-occlusion>you are not alone in here</span></div>
+      <div id="c-tps" class="clip cap top" data-layout-allow-occlusion data-start="20.15" data-duration="1.75" data-track-index="2"><span data-layout-allow-occlusion>400 tokens a second</span></div>
+      <div id="c-all" class="clip cap top" data-layout-allow-occlusion data-start="22.0" data-duration="1.9" data-track-index="2"><span data-layout-allow-occlusion>every key at once</span></div>
+      <div id="c-leave" class="clip cap top" data-layout-allow-occlusion style="padding-left:260px" data-start="24.6" data-duration="3.2" data-track-index="2"><span data-layout-allow-occlusion>or you could just leave</span></div>
+      <div id="c-free" class="clip cap low" data-layout-allow-occlusion data-start="33.3" data-duration="2.6" data-track-index="2"><span data-layout-allow-occlusion>free in your browser</span></div>
+      <div id="flash-0" class="clip flash" data-start="2" data-duration="0.3" data-track-index="3"></div>
+      <div id="flash-1" class="clip flash" data-start="4" data-duration="0.3" data-track-index="3"></div>
+      <div id="flash-2" class="clip flash" data-start="8" data-duration="0.3" data-track-index="3"></div>
+      <div id="flash-3" class="clip flash" data-start="10" data-duration="0.3" data-track-index="3"></div>
+      <div id="flash-4" class="clip flash" data-start="12" data-duration="0.3" data-track-index="3"></div>
+      <div id="flash-5" class="clip flash" data-start="16" data-duration="0.3" data-track-index="3"></div>
+      <div id="flash-6" class="clip flash" data-start="20" data-duration="0.3" data-track-index="3"></div>
+      <div id="flash-7" class="clip flash" data-start="24" data-duration="0.3" data-track-index="3"></div>
+      <div id="flash-8" class="clip flash" data-start="33" data-duration="0.3" data-track-index="3"></div>
+      <audio id="bed" src="assets/bed.wav" data-start="0" data-duration="36" data-volume="0.7" data-track-index="4"></audio>
+    </div>
+    <script>
+      window.__timelines = window.__timelines || {};
+      const tl = gsap.timeline({ paused: true });
+      const caps = [{"id": "c-you", "start": 0.15, "end": 1.9}, {"id": "c-key", "start": 4.15, "end": 5.9}, {"id": "c-hold", "start": 6.0, "end": 7.9}, {"id": "c-grow", "start": 8.15, "end": 11.9}, {"id": "c-nerf", "start": 13.0, "end": 15.9}, {"id": "c-swarm", "start": 16.6, "end": 19.9}, {"id": "c-tps", "start": 20.15, "end": 21.9}, {"id": "c-all", "start": 22.0, "end": 23.9}, {"id": "c-leave", "start": 24.6, "end": 27.8}, {"id": "c-free", "start": 33.3, "end": 35.9}];
+      for (const cap of caps) {
+        const el = "#" + cap.id + " span";
+        tl.fromTo(el, { scale: 0.55, opacity: 0, y: 26 }, { scale: 1, opacity: 1, y: 0, duration: 0.24, ease: "back.out(2.4)" }, cap.start);
+        tl.to(el, { scale: 0.9, opacity: 0, duration: 0.12, ease: "power2.in" }, cap.end - 0.12);
+      }
+      [2, 4, 8, 10, 12, 16, 20, 24, 33].forEach((at, i) => {
+        tl.fromTo("#flash-" + i, { opacity: 0.4 }, { opacity: 0, duration: 0.26, ease: "power2.out" }, at);
+      });
+      tl.fromTo("#ring", { scale: 1.9, opacity: 0 }, { scale: 1, opacity: 1, duration: 0.35, ease: "back.out(1.6)" }, 24.3);
+      for (let i = 0; i < 6; i++) {
+        tl.to("#ring", { scale: 1.08, duration: 0.25, ease: "sine.inOut" }, 24.3 + 0.4 + i * 0.5);
+        tl.to("#ring", { scale: 1, duration: 0.25, ease: "sine.inOut" }, 24.3 + 0.65 + i * 0.5);
+      }
+      // Hold the timeline open for the whole film.
+      tl.to({}, { duration: 0.01 }, 36 - 0.01);
+      window.__timelines["main"] = tl;
+      tl.seek(0);
+    </script>
+  </body>
+</html>

@@ -1,0 +1,157 @@
+{
+ "duration": 36,
+ "bedVolume": 0.7,
+ "shots": [
+  {
+   "id": "s-cold",
+   "take": "chaos",
+   "start": 0,
+   "dur": 2,
+   "at": 0.0
+  },
+  {
+   "id": "s-title",
+   "take": "title",
+   "start": 2,
+   "dur": 2,
+   "at": 0.0,
+   "flash": true
+  },
+  {
+   "id": "s-day1",
+   "take": "day1",
+   "start": 4,
+   "dur": 4,
+   "at": 1.0,
+   "flash": true
+  },
+  {
+   "id": "s-day2",
+   "take": "day2",
+   "start": 8,
+   "dur": 2,
+   "at": 0.6,
+   "flash": true
+  },
+  {
+   "id": "s-day3",
+   "take": "day3",
+   "start": 10,
+   "dur": 2,
+   "at": 0.9,
+   "flash": true
+  },
+  {
+   "id": "s-nerf",
+   "take": "nerf",
+   "start": 12,
+   "dur": 4,
+   "at": 0.267,
+   "flash": true
+  },
+  {
+   "id": "s-swarm",
+   "take": "swarm",
+   "start": 16,
+   "dur": 4,
+   "at": 0.333,
+   "flash": true
+  },
+  {
+   "id": "s-chaos",
+   "take": "chaos",
+   "start": 20,
+   "dur": 4,
+   "at": 2.067,
+   "flash": true
+  },
+  {
+   "id": "s-door",
+   "take": "door",
+   "start": 24,
+   "dur": 9,
+   "at": 0.367,
+   "flash": true
+  },
+  {
+   "id": "s-end",
+   "take": "title",
+   "start": 33,
+   "dur": 3,
+   "at": 1.3,
+   "flash": true
+  }
+ ],
+ "captions": [
+  {
+   "id": "c-you",
+   "text": "you are the chatbot now",
+   "start": 0.15,
+   "end": 1.9
+  },
+  {
+   "id": "c-key",
+   "text": "every key is a chat",
+   "start": 4.15,
+   "end": 5.9
+  },
+  {
+   "id": "c-hold",
+   "text": "hold it to answer",
+   "start": 6.0,
+   "end": 7.9
+  },
+  {
+   "id": "c-grow",
+   "text": "the keyboard keeps growing",
+   "start": 8.15,
+   "end": 11.9
+  },
+  {
+   "id": "c-nerf",
+   "text": "management has notes",
+   "start": 13.0,
+   "end": 15.9
+  },
+  {
+   "id": "c-swarm",
+   "text": "you are not alone in here",
+   "start": 16.6,
+   "end": 19.9
+  },
+  {
+   "id": "c-tps",
+   "text": "400 tokens a second",
+   "start": 20.15,
+   "end": 21.9
+  },
+  {
+   "id": "c-all",
+   "text": "every key at once",
+   "start": 22.0,
+   "end": 23.9
+  },
+  {
+   "id": "c-leave",
+   "text": "or you could just leave",
+   "start": 24.6,
+   "end": 27.8,
+   "dx": 260
+  },
+  {
+   "id": "c-free",
+   "text": "free in your browser",
+   "start": 33.3,
+   "end": 35.9,
+   "where": "low"
+  }
+ ],
+ "ring": {
+  "x": 250,
+  "y": 158,
+  "w": 200,
+  "h": 160,
+  "start": 24.3,
+  "end": 27.9
+ }
+}
