@@ -17,6 +17,7 @@ pnpm test       # a bot plays the engine and every mod, cards draw, the Worker a
 pnpm sim        # casual, average and skilled simulated players: where does each one die?
 pnpm test:browser  # the real game and the built site in your installed Chrome, sandbox on (run `pnpm build` first)
 pnpm shots --out shots  # a picture of every screen; add --phone or --short
+node --experimental-strip-types test/turns.ts --out shots/turns  # someone still typing next to someone waiting
 ```
 
 The wall is your keyboard. Each screen is one user's session, and the key

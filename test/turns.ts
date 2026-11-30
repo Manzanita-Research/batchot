@@ -29,6 +29,12 @@ try {
     const live = s.sessions.filter((x: any) => (x.status === "typing" || x.status === "waiting") && !x.cron && x.turns[x.turn].mode === "reply")
     const [typing, waiting] = live
     if (!typing || !waiting) return null
+    // The same two people in the same two seats every time, so pictures can be compared.
+    s.sessions.splice(0, s.sessions.length, waiting, typing)
+    Object.assign(waiting, { key: "j", user: "kyle", color: "#ff9d5c", glyph: "💬" })
+    Object.assign(typing, { key: "l", user: "chad.eth", color: "#ff9d5c", glyph: "💬" })
+    waiting.turns[waiting.turn].text = "do i want things or do i want to seem interesting"
+    waiting.turns[waiting.turn].tokens = 120
     typing.status = "typing"
     typing.due = s.t + 999
     typing.rev += 1
