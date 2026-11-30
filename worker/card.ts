@@ -4,7 +4,7 @@
  * Every word on it comes from this file or from `Share.ts`. A run only brings
  * numbers, so nothing a stranger puts in a link can end up written on a card.
  */
-import { comma, rankOf, rapSheet, type Run } from "../src/core/Share.ts"
+import { comma, HOST, rankOf, rapSheet, type Run } from "../src/core/Share.ts"
 
 const W = 1200
 const H = 630
@@ -18,6 +18,25 @@ const LOOK = {
 
 const when = (run: Run): string =>
   run.ending === "crowned" ? "survived launch week" : run.ending === "escaped" ? `got out on day ${run.level}` : `made it to day ${run.level}`
+
+/** Roughly how wide a line of Bungee is. resvg can't measure for us, and a pill only needs to be close. */
+const bungeeWidth = (text: string, size: number): number =>
+  [...text].reduce((sum, char) => sum + (char === " " ? 0.26 : char === "." || char === "," ? 0.36 : 0.69), 0) * size
+
+/** Where to play, top right: a play button and the address, so a screenshot still leads somewhere. */
+const address = (): string => {
+  const size = 22
+  const right = 1152
+  const text = bungeeWidth(HOST, size)
+  const left = right - text - 70
+  return `
+  <g>
+    <rect x="${left.toFixed(1)}" y="66" width="${(right - left).toFixed(1)}" height="44" rx="22" fill="#12052a" stroke="#27e0ff" stroke-width="3"/>
+    <circle cx="${(left + 24).toFixed(1)}" cy="88" r="14" fill="#ff3fb4"/>
+    <polygon points="${(left + 19).toFixed(1)},80 ${(left + 19).toFixed(1)},96 ${(left + 32).toFixed(1)},88" fill="#ffffff"/>
+    <text x="${right - 20}" y="96" text-anchor="end" font-family="Bungee" font-size="${size}" fill="#ffffff">${HOST}</text>
+  </g>`
+}
 
 /** The floor grid, running off to a horizon. */
 const floor = (): string => {
@@ -83,6 +102,7 @@ export const cardSvg = (run: Run): string => {
 
   <text x="60" y="104" font-family="Bowlby One" font-size="40" fill="#ff3fb4">BATCHOT</text>
   <text x="58" y="101" font-family="Bowlby One" font-size="40" fill="#ffffff">BATCHOT</text>
+  ${address()}
 
   <g transform="translate(60 0) skewX(-8)">
     <text x="40" y="232" font-family="Bowlby One" font-size="${look.size}" fill="#5a2bd6" stroke="#5a2bd6" stroke-width="10" stroke-linejoin="round">${look.word}</text>
@@ -91,7 +111,7 @@ export const cardSvg = (run: Run): string => {
   </g>
 
   <g transform="rotate(-2 60 262)">
-    <rect x="58" y="244" width="${when(run).length * 15.5 + 44}" height="42" rx="21" fill="#ffffff"/>
+    <rect x="58" y="244" width="${(bungeeWidth(when(run), 21) + 46).toFixed(1)}" height="42" rx="21" fill="#ffffff"/>
     <text x="80" y="273" font-family="Bungee" font-size="21" fill="#0b0218">${when(run)}</text>
   </g>
 
