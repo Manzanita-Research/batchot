@@ -42,8 +42,6 @@ export const throb = (look: Look, left: number): number => {
       return 0.9 + (1 - Math.max(0, Math.min(1, left))) * (MAX_HZ - 0.9)
     case "running":
       return 0.8
-    case "typing":
-      return 1.1
     default:
       return 0
   }
@@ -80,7 +78,8 @@ export const borderGlow = (look: Look, left: number, clock: number, cycles: numb
     case "churned":
       return 0.9
     case "typing":
-      return 0.35 + w * 0.12
+      // Not yours yet: barely brighter than an empty window, and holding still.
+      return 0.22
     case "sleeping":
       return 0.3 + clock * 0.5
   }

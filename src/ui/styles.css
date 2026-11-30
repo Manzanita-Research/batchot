@@ -429,7 +429,7 @@ kbd {
   background: rgba(11, 2, 24, 0.82);
 }
 .judge.instant b { color: #fff; text-shadow: 0 4px 0 var(--pink), 0 0 30px var(--pink); }
-.judge.churn b, .judge.late b, .judge.hallucination b { color: #b9a9cc; font-size: clamp(20px, min(3.2vw, 6vh), 40px); }
+.judge.churn b, .judge.late b, .judge.hallucination b, .judge.early b { color: #b9a9cc; font-size: clamp(20px, min(3.2vw, 6vh), 40px); }
 .judge.incident b { color: var(--red); }
 .judge.refused b, .judge.shipped b { color: var(--gold); }
 

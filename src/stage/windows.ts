@@ -620,7 +620,7 @@ export const drawWindow = (canvas: HTMLCanvasElement, session: Session | null, l
     g.textAlign = "left"
   }
 
-  // The key.
+  // The key. While it's their move (still typing, or a cron asleep) it sits back like an empty window's.
   const cx = W - 18 - cap
   const cy = H - 18 - cap
   roundRect(g, cx, cy, cap, cap, cap / 5)
@@ -631,7 +631,7 @@ export const drawWindow = (canvas: HTMLCanvasElement, session: Session | null, l
   g.font = `${Math.round(cap * (label.length > 3 ? 0.23 : label.length > 1 ? 0.32 : 0.66))}px ${label.length > 1 ? SIGN : DISPLAY}`
   g.textAlign = "center"
   g.textBaseline = "middle"
-  g.fillStyle = dead ? "rgba(255,255,255,0.2)" : demanding ? INK : trap ? "rgba(255,255,255,0.35)" : session ? "rgba(255,255,255,0.85)" : "rgba(255,255,255,0.4)"
+  g.fillStyle = dead ? "rgba(255,255,255,0.2)" : demanding ? INK : trap ? "rgba(255,255,255,0.35)" : !quiet ? "rgba(255,255,255,0.85)" : "rgba(255,255,255,0.4)"
   g.fillText(label, cx + cap / 2, cy + cap * 0.54)
   g.globalAlpha = 1
   g.textAlign = "left"

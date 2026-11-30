@@ -240,7 +240,7 @@ export type Grade = "instant" | "quick" | "late"
 
 export interface Judgement {
   readonly id: number
-  readonly grade: Grade | "churn" | "refused" | "incident" | "hallucination" | "shipped"
+  readonly grade: Grade | "churn" | "refused" | "incident" | "hallucination" | "early" | "shipped"
   readonly word: string
   readonly quip: string
   readonly key: string
