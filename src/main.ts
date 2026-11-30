@@ -28,7 +28,7 @@ const today = () => {
 }
 
 const Game = Mods.layer(catalog, {
-  today: today(),
+  today,
   peek: false,
   load: () => {
     const saved = Prefs.read<unknown>("labs.off", [])

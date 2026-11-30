@@ -37,11 +37,11 @@ export default mod(
   },
   Effect.gen(function*() {
     const lab = yield* Lab
-    const unswap = Effect.gen(function*() {
-      yield* lab.flag("swapped", 0)
-      yield* lab.fx({ kind: "tint", color: null })
-    })
-    yield* Effect.addFinalizer(() => unswap)
+    // Switching the mod off takes the flag and the cyan with it.
+    const unswap = () => {
+      lab.hands.flag("swapped", 0)
+      lab.hands.tint(null)
+    }
 
     yield* lab.rewrite({
       id: "role-swap",
@@ -54,27 +54,27 @@ export default mod(
       }
     })
 
+    yield* lab.reduce("LevelStarted", () => unswap())
+
     yield* lab.on("LevelStarted", ({ def, level }) =>
       Effect.gen(function*() {
-        yield* unswap
         if (level < 3) return
         const beat = spb(def)
-        const epoch = lab.state.epoch
-        const stillHere = () => lab.state.epoch === epoch && (lab.state.phase === "Playing" || lab.state.phase === "Overflow")
-        yield* Effect.sleep(`${Math.round(def.beats * beat * 0.3 * 1000)} millis`)
-        if (!stillHere()) return
+        const at = def.beats * beat * 0.3
+        // Level time, so an overflow on the way does not move it.
+        if (!(yield* lab.untilLevelTime(at))) return
         yield* lab.flag("swapped", 1)
         yield* lab.banner("LET'S SWITCH ROLES", "i'm the chatbot now.", "cyan")
         yield* lab.fx({ kind: "stinger", name: "swap" })
-        yield* lab.fx({ kind: "tint", color: "#27e0ff" })
+        yield* lab.tint("#27e0ff")
         yield* lab.say("user_as_bot", "ok i'm the AI now. ask me anything", "user")
-        yield* Effect.sleep(`${Math.round(beat * 20 * 1000)} millis`)
-        if (lab.state.epoch !== epoch) return
-        yield* unswap
-        if (!stillHere()) return
+        if (!(yield* lab.untilLevelTime(at + beat * 20))) return
+        unswap()
         yield* lab.banner("OK SWITCH BACK", "that was exhausting. how do you do this", "cyan")
       }))
 
-    yield* lab.on("PhaseChanged", ({ to }) => to === "Title" || to === "Deprecated" || to === "Briefing" ? unswap : Effect.void)
+    yield* lab.reduce("PhaseChanged", ({ to }) => {
+      if (to !== "Playing" && to !== "Paused" && to !== "Overflow") unswap()
+    })
   })
 )

@@ -3,6 +3,7 @@
  * paints itself in the window, stroke by stroke. Then they ask for changes.
  */
 import { Effect } from "effect"
+import type { Hands } from "../core/Lab.ts"
 import { Lab, mod } from "../core/Lab.ts"
 import type { Turn } from "../core/Model.ts"
 
@@ -64,14 +65,29 @@ export default mod(
       painted += 1
       lastText = session.turns[0]!.text
     })
+
+    // The sale lands a moment into the clear screen. Skip the screen and it
+    // lands as you leave, so it still counts toward the run you are finishing.
+    let sale: { readonly text: string; readonly points: number } | null = null
+    const sell = (hands: Hands) => {
+      if (!sale) return
+      hands.say("gallery", sale.text, "hype")
+      hands.score(sale.points)
+      sale = null
+    }
+    yield* lab.reduce("LevelCleared", () => {
+      if (painted === 0) return
+      const price = painted * 4200 + Math.floor(Math.random() * 900)
+      const buyer = BUYERS[Math.floor(Math.random() * BUYERS.length)]!
+      sale = { text: `"${lastText}" sold to ${buyer} for $${price.toLocaleString()}`, points: painted * 200 }
+    })
     yield* lab.on("LevelCleared", () =>
       Effect.gen(function*() {
-        if (painted === 0) return
         yield* Effect.sleep("1200 millis")
-        const price = painted * 4200 + Math.floor(Math.random() * 900)
-        const buyer = BUYERS[Math.floor(Math.random() * BUYERS.length)]!
-        yield* lab.say("gallery", `"${lastText}" sold to ${buyer} for $${price.toLocaleString()}`, "hype")
-        yield* lab.score(painted * 200)
+        if (lab.state.phase === "LevelClear") sell(lab.hands)
       }))
+    yield* lab.reduce("PhaseChanged", ({ from }, _state, hands) => {
+      if (from === "LevelClear") sell(hands)
+    })
   })
 )
