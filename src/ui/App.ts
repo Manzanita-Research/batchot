@@ -782,7 +782,8 @@ const view = AppDef.view((h, model) => {
           )
           : null,
         h.div.class("banner-slot").children(
-          phase !== "Overflow" && hud.banner
+          // A banner still showing when the day ends would sit on the "Shift over" screen's button.
+          phase !== "Overflow" && phase !== "LevelClear" && hud.banner
             ? h.div.key(`b${hud.banner.id}`).class("banner", hud.banner.tone).children(
               h.b.children(hud.banner.text),
               h.span.children(hud.banner.sub)

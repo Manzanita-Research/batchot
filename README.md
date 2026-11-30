@@ -15,6 +15,8 @@ pnpm build      # one self-contained file: dist/index.html
 pnpm check      # typecheck
 pnpm test       # a bot plays the engine and every mod, cards draw, the Worker answers right; no browser needed
 pnpm sim        # casual, average and skilled simulated players: where does each one die?
+pnpm test:browser  # the real game and the built site in your installed Chrome, sandbox on (run `pnpm build` first)
+pnpm shots --out shots  # a picture of every screen; add --phone or --short
 ```
 
 The wall is your keyboard. Each screen is one user's session, and the key
@@ -233,7 +235,8 @@ lockfile install, `pnpm check`, `pnpm test` and `pnpm build`, with read-only
 permissions, no secrets and no deploy. Its actions are pinned to commit SHAs.
 pnpm's version comes from `packageManager` in `package.json`, Node's from
 `engines.node` (so CI takes the newest Node that satisfies it). The browser
-scripts (`test/browser.ts`, `test/shots.ts`) are not run there.
+scripts (`pnpm test:browser`, `pnpm shots`) are not run there: they need an
+installed Chrome.
 
 ## Filming it
 

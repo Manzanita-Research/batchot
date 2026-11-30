@@ -9,9 +9,10 @@
     "deploy": "alchemy deploy --stage prod",
     "deploy:preview": "alchemy deploy",
     "check": "tsc --noEmit",
-    "test": "node --experimental-strip-types test/headless.ts && node --experimental-strip-types test/share.ts && node --experimental-strip-types test/worker.ts",
+    "test": "node --experimental-strip-types test/headless.ts && node --experimental-strip-types test/flashes.ts && node --experimental-strip-types test/share.ts && node --experimental-strip-types test/worker.ts",
     "sim": "node --experimental-strip-types test/humans.ts",
-    "shots": "node --experimental-strip-types test/shots.ts"
+    "shots": "node --experimental-strip-types test/shots.ts",
+    "test:browser": "node --experimental-strip-types test/input.ts && node --experimental-strip-types test/site.ts"
   },
   "dependencies": {
     "@effect/ui": "https://pkg.pr.new/Effect-TS/ui/@effect/ui@1b89db4",

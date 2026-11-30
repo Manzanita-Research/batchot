@@ -108,9 +108,11 @@ if (allowed) {
 
 const ENDINGS = { Deprecated: "deprecated", Crowned: "crowned", Escaped: "escaped" } as const
 
-/** The share button is a link to a post that carries the run's /s/ link. */
+/** Any of the end screen's share buttons: the share sheet, "Copy link", or the link to a post that carries the run's /s/ link. */
 const isShare = (target: EventTarget | null) => {
-  const link = target instanceof Element ? target.closest("a[href]") : null
+  if (!(target instanceof Element)) return false
+  if (target.closest(".share-button")) return true
+  const link = target.closest("a[href]")
   if (!(link instanceof HTMLAnchorElement)) return false
   try {
     const shared = new URL(link.href).searchParams.get("url")
