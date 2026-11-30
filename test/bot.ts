@@ -28,6 +28,8 @@ export interface Player {
   readonly mashPerSecond: number
   /** Works the sandbox door in bursts, backing off when ops gets suspicious. */
   readonly sneaky?: boolean
+  /** Mashes with the flat of a hand: every key on the wall in the same frame. */
+  readonly palm?: boolean
 }
 
 export const ROBOT: Player = { name: "robot", react: 0.02, jitter: 0, crowding: 0, blank: 0, fingers: 30, mirrorSlip: 0, trapSlip: 0, mashPerSecond: 20 }
@@ -94,9 +96,9 @@ export const play = async (
       mashDebt += player.mashPerSecond * dt
       while (mashDebt >= 1) {
         mashDebt -= 1
-        const key = s.keys[Math.floor(Math.random() * s.keys.length)] ?? "d"
-        engine.keyDown(key)
-        engine.keyUp(key)
+        const keys = player.palm ? s.keys : [s.keys[Math.floor(Math.random() * s.keys.length)] ?? "d"]
+        for (const key of keys) engine.keyDown(key)
+        for (const key of keys) engine.keyUp(key)
       }
       continue
     }

@@ -198,6 +198,18 @@ const HANDLES = [
 /** How long you get to mash your way out of a full context window. */
 export const OVERFLOW_SECONDS = 8
 
+/**
+ * Mashes it takes to clear a full context window. Mostly it is the day. Each
+ * overflow already survived today adds to it, and the next day starts fresh.
+ * `roll` (0 to 1) makes some backlogs bigger than others, so the run that
+ * ends you is not always the same one.
+ */
+export const overflowNeed = (level: number, survivedToday: number, roll: number): number =>
+  Math.min(90, Math.round((11 + 3 * level + 6 * survivedToday) * (0.6 + roll * 0.8)))
+
+/** Key presses that land in the same frame count as at most this many mashes. A palm is two hands, not ten. */
+export const MASH_CHORD = 2
+
 /** A first press streams this many seconds of the reply at once. */
 const BURST_SECONDS = 0.14
 
@@ -291,6 +303,11 @@ export class Engine extends Context.Service<Engine, {
       let failSent = false
       let graceUntil = 0
       let lastBeat = -1
+      /** Overflows survived since this level started. */
+      let overflowsToday = 0
+      /** When the last mash landed and how many landed with it, to tell a chord from a drum roll. */
+      let chordAt = -1
+      let chordSize = 0
 
       const touch = () => {
         dirty = true
@@ -784,6 +801,13 @@ export class Engine extends Context.Service<Engine, {
       const mash = () => {
         const overflow = s.overflow
         if (!overflow || overflow.got >= overflow.need) return
+        if (chordAt === s.clock) {
+          chordSize += 1
+          if (chordSize > MASH_CHORD) return
+        } else {
+          chordAt = s.clock
+          chordSize = 1
+        }
         overflow.got += 1
         const perItem = overflow.need / Math.max(1, overflow.total)
         const shouldHave = Math.max(0, overflow.total - Math.floor(overflow.got / perItem))
@@ -792,6 +816,7 @@ export class Engine extends Context.Service<Engine, {
         if (overflow.got >= overflow.need) {
           popBacklog(s.backlog.length)
           s.stats.overflowsSurvived += 1
+          overflowsToday += 1
           addScore(1500)
           emit({ _tag: "OverflowCleared" })
           phase.sendUnsafe("OverflowCleared")
@@ -927,6 +952,7 @@ export class Engine extends Context.Service<Engine, {
         s.nerfed = {}
         doneSent = false
         lastBeat = -1
+        overflowsToday = 0
       }
 
       const enter = (next: Phase, _from: Phase | undefined): Effect.Effect<void, never, Scope.Scope> =>
@@ -989,8 +1015,7 @@ export class Engine extends Context.Service<Engine, {
                 mark(session, "sleeping")
               }
               const total = Math.max(1, s.backlog.length)
-              // The first overflow is a lesson. Each one after costs more mashing.
-              const need = Math.min(90, Math.round(20 + s.stats.overflowsSurvived * 5 + next.level * 1.5))
+              const need = overflowNeed(next.level, overflowsToday, nextRandom(s))
               failSent = false
               s.overflow = { need, got: 0, timeLeft: OVERFLOW_SECONDS, total }
               breakCombo()

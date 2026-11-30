@@ -39,7 +39,8 @@ const asleep: Player = { ...ROBOT, name: "asleep", blank: 1, mashPerSecond: 0 }
 const dead = await play(asleep)
 report("nobody at the keyboard", dead)
 assert(dead.state.phase === "Deprecated", "ignoring everyone gets you deprecated")
-assert((dead.counts["SessionChurned"] ?? 0) >= 12, "ignored users churn into the backlog")
+assert((dead.counts["SessionChurned"] ?? 0) >= 3, "ignored users churn into the backlog")
+assert(dead.state.level === 1, "a whole day without one answer files enough outage tickets to end it")
 
 const tomorrow = await play(ROBOT, { today: "2026-11-30", stop: (s) => s.phase === "LevelClear" && s.level >= 2 })
 report("tomorrow's catalog", tomorrow)

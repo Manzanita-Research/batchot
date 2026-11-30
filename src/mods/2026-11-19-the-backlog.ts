@@ -25,6 +25,22 @@ export default mod(
       hands.pushBacklog("#ff2a4d", "incident review")
       hands.pushBacklog("#ff2a4d", "apology blog post")
     })
+    // A whole day without one answer is not a quiet day. It is an outage, and
+    // every ticket from it lands at once at closing time.
+    let answered = false
+    yield* lab.reduce("LevelStarted", () => {
+      answered = false
+    })
+    yield* lab.reduce("ReplyStarted", ({ session }) => {
+      if (!session.fixture) answered = true
+    })
+    yield* lab.reduce("Beat", ({ beat }, state, hands) => {
+      if (answered || state.phase !== "Playing" || !state.def || beat !== state.def.beats) return
+      answered = true
+      hands.say("pagerduty", "nobody has answered anyone all day. filing it all at once", "alert")
+      while (state.phase === "Playing" && state.backlog.length < state.backlogCap) hands.pushBacklog("#ff2a4d", "outage ticket")
+    })
+
     // Ten clean answers in a row buys one back. So does seeing a session through.
     yield* lab.reduce("ComboMilestone", (_event, _state, hands) => hands.popBacklog(1))
     yield* lab.reduce("SessionShipped", ({ session }, _state, hands) => {
