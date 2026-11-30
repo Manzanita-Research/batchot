@@ -9,7 +9,7 @@
     "deploy": "alchemy deploy --stage prod",
     "deploy:preview": "alchemy deploy",
     "check": "tsc --noEmit",
-    "test": "node --experimental-strip-types test/headless.ts && node --experimental-strip-types test/share.ts",
+    "test": "node --experimental-strip-types test/headless.ts && node --experimental-strip-types test/share.ts && node --experimental-strip-types test/worker.ts",
     "sim": "node --experimental-strip-types test/humans.ts",
     "shots": "node --experimental-strip-types test/shots.ts"
   },
@@ -23,6 +23,9 @@
   "devDependencies": {
     "@alchemy.run/cloudflare": "2.0.0-beta.87",
     "@effect/platform-node": "^4.1.7",
+    "@fontsource/bowlby-one": "5.3.0",
+    "@fontsource/bungee": "5.3.0",
+    "@fontsource/comic-neue": "5.3.0",
     "@types/node": "^26.6.11",
     "@types/three": "^0.187.0",
     "alchemy": "2.0.0-beta.87",

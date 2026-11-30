@@ -8,6 +8,7 @@
  *
  * Launching the stack starts the game. Interrupting it tears everything down.
  */
+import * as Telemetry from "./core/Telemetry.ts"
 import { BrowserHost } from "@effect/ui/html"
 import { Effect, Layer } from "effect"
 import { Engine } from "./core/Engine.ts"
@@ -52,6 +53,7 @@ const Console = Layer.effectDiscard(Effect.gen(function*() {
 const Main = Layer.suspend(() => BrowserHost.mount(App, {}, document.getElementById("app")!)).pipe(
   Layer.provideMerge(Stage),
   Layer.provideMerge(Console),
+  Layer.provideMerge(Telemetry.layer),
   Layer.provide(Game)
 )
 
