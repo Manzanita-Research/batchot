@@ -50,10 +50,12 @@ export interface Result {
 
 export const play = async (
   player: Player,
-  options: { today?: string; stop?: (s: GameState) => boolean; maxMinutes?: number } = {}
+  options: { today?: string | (() => string); stop?: (s: GameState) => boolean; maxMinutes?: number } = {}
 ): Promise<Result> => {
   const core = Layer.provideMerge(Lab.layer, Layer.provideMerge(Engine.layer, GameClock.layer))
-  const mods = Mods.layer(catalog, { today: options.today ?? "2026-11-29", peek: false, load: () => [], save: () => {} })
+  const when = options.today ?? "2026-11-29"
+  const today = typeof when === "string" ? () => when : when
+  const mods = Mods.layer(catalog, { today, peek: false, load: () => [], save: () => {} })
   const runtime = ManagedRuntime.make(Layer.provideMerge(mods, core))
   const engine = await runtime.runPromise(Effect.gen(function*() {
     return yield* Engine

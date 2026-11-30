@@ -42,8 +42,10 @@ All through the `Lab` service (`src/core/Lab.ts`):
 | `lab.reduce(tag, fn)` | Runs `fn(event, state, hands)` inside the frame when an event fires. Synchronous. Use it to change state. `hands.open(plan)` opens a session on the spot. |
 | `lab.on(tag, fn)` | Forks `fn(event)` as an Effect on game time. It can `Effect.sleep`, loop, and is interrupted when the mod goes off. Use it for stories and effects. |
 | `lab.meter(def)` | Adds a HUD meter and returns it. Set `value` (0 to 1) and `hot`. |
-| `lab.flag(name, n)` | Sets `state.fx[name]`. The engine reads `fever`, `scoreMul` and `tpsMul` (a multiplier on tokens per second). The stage reads `probe` (key index + 1 to draw the scanner on) and `swarm` (turns the room green). |
-| `lab.hands` | The same `hands` a reducer gets, for use inside `lab.on`: `open(plan, key?)`, `nerf(key, taps)`, `planContext()`, `say`, `banner`, `fx`, `score`. |
+| `lab.flag(name, n)` | Sets `state.fx[name]`. The engine reads `fever`, `scoreMul` and `tpsMul` (a multiplier on tokens per second). The stage reads `probe` (key index + 1 to draw the scanner on) and `swarm` (makes the racks green). Flags are removed when the mod goes off. |
+| `lab.tint(color, rank?)` | Tints the room, or `null` to give it back. Each mod has one tint; the highest `rank` showing wins, then the newest, so two mods never fight over the lights. It goes away when the mod goes off. Use this, not an `Fx` tint. |
+| `lab.untilLevelTime(seconds)` | Waits until the level clock reads `seconds`. That clock stops while paused and while mashing out of an overflow, so a story timed this way stays put. Returns false if the level ended first. |
+| `lab.hands` | The same `hands` a reducer gets, for use inside `lab.on`: `open(plan, key?)`, `nerf(key, taps)`, `planContext()`, `say`, `banner`, `fx`, `score`, `flag`, `tint`. |
 | `lab.say / banner / fx / score / pushBacklog / popBacklog / send` | Talk to the HUD, the stage, the score, the context window and the phase machine. |
 
 A `Plan` can carry three flags. `shady: true` makes ignoring the session count
@@ -57,4 +59,6 @@ Events are listed in `src/core/Model.ts` under `GameEvent`. Stage effects
 (`shake`, `flash`, `airhorn`, `confetti`, `tint`, `stinger`) are under `Fx`.
 
 Game time matters: `Effect.sleep("2 seconds")` inside a mod waits two seconds
-of *game* time. It stops while the game is paused.
+of *game* time. It stops while the game is paused. It keeps going during an
+overflow and on the clear screen, so for "60% of the way through the level"
+use `lab.untilLevelTime`.

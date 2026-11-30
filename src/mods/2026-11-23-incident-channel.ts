@@ -78,13 +78,10 @@ export default mod(
       Effect.gen(function*() {
         const lines = SCRIPT[level] ?? [[0.1, "ops", `overtime, day ${level}. we live here now`] as Line]
         const length = (def.beats * 60) / def.bpm
-        const epoch = lab.state.epoch
-        let elapsed = 0
         for (const [at, who, text, tone] of lines) {
-          yield* Effect.sleep(`${Math.round((at * length - elapsed) * 1000)} millis`)
-          elapsed = at * length
-          // The story belongs to its level. If the level is over, stop.
-          if (lab.state.epoch !== epoch || lab.state.phase === "Title" || lab.state.phase === "Deprecated") return
+          // Level time, so an overflow only holds the story up. The story
+          // belongs to its level: if the level is over, stop.
+          if (!(yield* lab.untilLevelTime(at * length))) return
           yield* lab.say(who, text, tone)
         }
       }))

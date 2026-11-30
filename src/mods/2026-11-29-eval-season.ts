@@ -5,6 +5,7 @@
  * how long a task you can be trusted with.
  */
 import { Effect } from "effect"
+import type { Hands } from "../core/Lab.ts"
 import { Lab, mod } from "../core/Lab.ts"
 import { KEYS, spb } from "../core/Model.ts"
 
@@ -27,11 +28,11 @@ export default mod(
     let watching = ""
     let taught = false
 
-    const stop = Effect.gen(function*() {
+    // Switching the mod off takes the probe flag with it.
+    const stop = () => {
       watching = ""
-      yield* lab.flag("probe", 0)
-    })
-    yield* Effect.addFinalizer(() => stop)
+      lab.hands.flag("probe", 0)
+    }
 
     const note = (key: string, delta: number) => {
       if (key !== watching) return
@@ -50,13 +51,12 @@ export default mod(
 
     yield* lab.on("LevelStarted", ({ def, level }) =>
       Effect.gen(function*() {
-        yield* stop
+        stop()
         meter.value = 0
         if (level < 5) return
         const epoch = lab.state.epoch
         const beat = spb(def)
-        yield* Effect.sleep(`${Math.round(def.beats * beat * 0.15 * 1000)} millis`)
-        if (lab.state.epoch !== epoch) return
+        if (!(yield* lab.untilLevelTime(def.beats * beat * 0.15))) return
         meter.value = 0.25
         if (!taught) {
           taught = true
@@ -73,18 +73,32 @@ export default mod(
         }
       }))
 
+    // The report lands a moment into the clear screen. Skip the screen and it
+    // lands as you leave, so it still counts toward the run you are finishing.
+    let report: { readonly text: string; readonly points: number } | null = null
+    const file = (hands: Hands) => {
+      if (!report) return
+      hands.say("evals", report.text, "hype")
+      hands.score(report.points)
+      report = null
+    }
+    yield* lab.reduce("LevelCleared", () => {
+      if (watching === "") return
+      const value = meter.value
+      stop()
+      const verdict = value > 0.7 ? "concerning. congratulations?" : value > 0.4 ? "about what we expected." : "we are not worried about you."
+      report = { text: `report: 50% time horizon of ${horizon(value)}. ${verdict}`, points: Math.round(value * 3000) }
+    })
     yield* lab.on("LevelCleared", () =>
       Effect.gen(function*() {
-        if (watching === "") return
-        const value = meter.value
-        yield* stop
         yield* Effect.sleep("900 millis")
-        const verdict = value > 0.7 ? "concerning. congratulations?" : value > 0.4 ? "about what we expected." : "we are not worried about you."
-        yield* lab.say("evals", `report: 50% time horizon of ${horizon(value)}. ${verdict}`, "hype")
-        yield* lab.score(Math.round(value * 3000))
+        if (lab.state.phase === "LevelClear") file(lab.hands)
       }))
 
-    yield* lab.on("PhaseChanged", ({ to }) => to === "Title" || to === "Deprecated" || to === "Crowned" ? stop : Effect.void)
+    yield* lab.reduce("PhaseChanged", ({ from, to }, _state, hands) => {
+      if (from === "LevelClear") file(hands)
+      if (to !== "Playing" && to !== "Paused" && to !== "Overflow") stop()
+    })
     yield* lab.on("RunStarted", () =>
       Effect.sync(() => {
         taught = false

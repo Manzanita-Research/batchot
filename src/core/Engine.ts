@@ -263,6 +263,12 @@ export class Engine extends Context.Service<Engine, {
   readonly popBacklog: (count: number) => void
   /** Stick a foam dart on a key. It is dead until tapped `hits` times. */
   readonly nerf: (key: string, hits?: number) => boolean
+  /**
+   * Ask for a tint over the room, or `null` to give yours up. Each owner has
+   * at most one. The highest `rank` wins, then the newest, and the stage only
+   * hears about it when the winner changes.
+   */
+  readonly tint: (owner: object, color: string | null, rank?: number) => void
   /** Mark the HUD stale so the next frame republishes it. */
   readonly touch: () => void
 }>()("batchot/Engine") {
@@ -316,6 +322,25 @@ export class Engine extends Context.Service<Engine, {
           const index = list.indexOf(item)
           if (index >= 0) list.splice(index, 1)
         }
+      }
+
+      // --------------------------------------------------------------- tint
+
+      const tints = new Map<object, { color: string; rank: number; at: number }>()
+      let shownTint: string | null = null
+
+      const tint = (owner: object, color: string | null, rank = 0) => {
+        const held = tints.get(owner)
+        if (color === null) tints.delete(owner)
+        else if (!held || held.color !== color || held.rank !== rank) tints.set(owner, { color, rank, at: s.seq++ })
+        let winner: { color: string; rank: number; at: number } | null = null
+        for (const entry of tints.values()) {
+          if (!winner || entry.rank > winner.rank || (entry.rank === winner.rank && entry.at > winner.at)) winner = entry
+        }
+        const next = winner?.color ?? null
+        if (next === shownTint) return
+        shownTint = next
+        emit({ _tag: "Fx", fx: { kind: "tint", color: next } })
       }
 
       // ---------------------------------------------------------------- HUD
@@ -1039,6 +1064,7 @@ export class Engine extends Context.Service<Engine, {
         pushBacklog,
         popBacklog,
         nerf,
+        tint,
         touch
       }
     })
