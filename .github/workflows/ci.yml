@@ -1,0 +1,42 @@
+# Typecheck, test and build on every push and pull request. Nothing here
+# deploys, and it uses no secrets. The browser scripts (test/browser.ts,
+# test/shots.ts) need a desktop Chrome and never run here.
+#
+# Actions are pinned to full commit SHAs. To update one, look up the new tag's
+# commit (`git ls-remote https://github.com/<owner>/<action> refs/tags/<tag>`)
+# and change the SHA and the comment together.
+name: CI
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # pnpm's version comes from `packageManager` in package.json.
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+
+      # Node's version comes from `engines.node` in package.json.
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: package.json
+          package-manager-cache: false
+
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm check
+      - run: pnpm test
+      - run: pnpm build
