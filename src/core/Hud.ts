@@ -25,6 +25,8 @@ export const HudSnapshot = Schema.Struct({
   mult: Schema.Number,
   backlog: Schema.Number,
   backlogCap: Schema.Number,
+  /** The colour of each user whose prompt is in the context window, oldest first. */
+  backlogColors: Schema.Array(Schema.String),
   mirror: Schema.Boolean,
   fever: Schema.Boolean,
   won: Schema.Boolean,
@@ -141,6 +143,7 @@ export const snapshot = (s: GameState): HudSnapshot => {
     mult: s.mult * (s.fx["scoreMul"] || 1),
     backlog: s.backlog.length,
     backlogCap: s.backlogCap,
+    backlogColors: s.backlog.map((entry) => entry.color),
     mirror,
     fever: (s.fx["fever"] ?? 0) > 0,
     won: s.won,
