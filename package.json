@@ -10,7 +10,8 @@
     "deploy:preview": "alchemy deploy",
     "check": "tsc --noEmit",
     "test": "node --experimental-strip-types test/headless.ts && node --experimental-strip-types test/share.ts",
-    "sim": "node --experimental-strip-types test/humans.ts"
+    "sim": "node --experimental-strip-types test/humans.ts",
+    "shots": "node --experimental-strip-types test/shots.ts"
   },
   "dependencies": {
     "@effect/ui": "https://pkg.pr.new/Effect-TS/ui/@effect/ui@1b89db4",
@@ -25,8 +26,13 @@
     "@types/node": "^26.6.11",
     "@types/three": "^0.187.0",
     "alchemy": "2.0.0-beta.87",
+    "playwright-core": "1.65.1",
     "typescript": "^7.0.2",
     "vite": "^8.4.0",
     "vite-plugin-singlefile": "^2.3.4"
+  },
+  "packageManager": "pnpm@12.10.1",
+  "engines": {
+    "node": ">=24"
   }
 }
