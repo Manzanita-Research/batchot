@@ -78,6 +78,32 @@ const reply = (tokens: number) => {
 }
 
 {
+  // Someone who is here but hasn't asked yet.
+  const { runtime, engine } = await dayOne()
+  const s = engine.state
+  const slow = engine.open({ kind: "chat", user: "tester", title: "test", turns: [{ text: "test", tokens: 3, mode: "reply", patience: 40, think: 8 }] })
+  if (slow) engine.keyDown(slow.key)
+  const early = s.judgement
+  if (slow) engine.keyUp(slow.key)
+  assert(slow?.status === "typing" && early?.word === "TOO SOON", `a key pressed while its user is still typing is told why (${early?.word}: ${early?.quip})`)
+  assert(s.stats.hallucinations === 1, "and it still counts as answering a question nobody asked")
+  const empty = s.keys.find((key) => !s.sessions.some((session) => session.key === key))
+  if (empty) {
+    engine.keyDown(empty)
+    engine.keyUp(empty)
+  }
+  assert(s.judgement?.word === "HALLUCINATED", "a key with nobody on it is still a plain hallucination")
+  await advance(engine, 8, () => slow?.status === "waiting")
+  if (slow) {
+    engine.keyDown(slow.key)
+    engine.keyUp(slow.key)
+    await advance(engine, 0.5)
+  }
+  assert(slow?.status === "shipped", "and once the message lands, the same key answers it")
+  await runtime.dispose()
+}
+
+{
   const { runtime, engine } = await dayOne()
   const tps = engine.state.def!.tps
   const held = engine.open(reply(tps * 4))

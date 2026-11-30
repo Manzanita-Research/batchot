@@ -173,6 +173,8 @@ const QUIPS: Record<Judgement["grade"], { word: string; quips: ReadonlyArray<str
     word: "HALLUCINATED",
     quips: ["Nobody asked.", "Source: trust me.", "That citation does not exist.", "Confidently wrong."]
   },
+  // Pressed the key of someone who hasn't asked yet. Costs the same as a hallucination, but says why.
+  early: { word: "TOO SOON", quips: ["They're still typing.", "Wait for the message.", "Let them finish."] },
   shipped: { word: "SHIPPED", quips: ["Session closed. They'll be back.", "5 stars.", "\"this is exactly what i wanted\"", "Merged."] }
 }
 
@@ -373,9 +375,9 @@ export class Engine extends Context.Service<Engine, {
         dirty = true
       }
 
-      const judge = (grade: Judgement["grade"], key: string) => {
+      const judge = (grade: Judgement["grade"], key: string, quip?: string) => {
         const entry = QUIPS[grade]
-        s.judgement = { id: s.seq++, grade, word: entry.word, quip: pick(s, entry.quips), key }
+        s.judgement = { id: s.seq++, grade, word: entry.word, quip: quip ?? pick(s, entry.quips), key }
         dirty = true
       }
 
@@ -823,12 +825,15 @@ export class Engine extends Context.Service<Engine, {
         }
       }
 
-      const hallucinate = (key: string) => {
+      /** An answer nobody asked for. `early` is someone who is here but hasn't asked yet. */
+      const hallucinate = (key: string, early?: Session) => {
         // Still mashing from the overflow? That one's free.
         if (s.clock < graceUntil) return
         s.stats.hallucinations += 1
         addScore(-25)
-        judge("hallucination", key)
+        if (!early) judge("hallucination", key)
+        else if (early.status === "sleeping") judge("early", key, "It hasn't fired yet. Watch its clock.")
+        else judge("early", key)
         emit({ _tag: "Hallucinated", key })
       }
 
@@ -865,7 +870,7 @@ export class Engine extends Context.Service<Engine, {
           case "typing":
           case "sleeping":
             if (session.due - s.t <= EARLY) session.primed = true
-            else hallucinate(key)
+            else hallucinate(key, session)
             return
           case "waiting":
             return turn.mode === "trap" ? trapHit(session, s.def, false) : start(session, raw)
